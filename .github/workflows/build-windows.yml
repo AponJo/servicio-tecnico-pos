@@ -18,7 +18,10 @@ jobs:
           node-version: '20'
 
       - name: Instalar dependencias
-        run: npm install
+        run: npm install --no-audit --no-fund
+
+      - name: Reconstruir módulos nativos para Electron
+        run: npx electron-builder install-app-deps
 
       - name: Compilar ejecutables para Windows (.exe)
         run: npm run dist:win
