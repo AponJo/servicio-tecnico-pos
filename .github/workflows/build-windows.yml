@@ -1,0 +1,30 @@
+name: Compilar Instalador Windows
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Instalar dependencias
+        run: npm install
+
+      - name: Compilar ejecutables para Windows (.exe)
+        run: npm run dist:win
+
+      - name: Subir instaladores listos para descargar a USB
+        uses: actions/upload-artifact@v4
+        with:
+          name: Instalador-Windows-ServicioTecnico
+          path: release/*.exe
