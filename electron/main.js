@@ -6,11 +6,24 @@ const { initDatabase, getDb } = require('./database');
 let mainWindow;
 let dbFilePath;
 
+function devolverFoco() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (!mainWindow.isFocused()) {
+      mainWindow.focus();
+    }
+    if (!mainWindow.webContents.isFocused()) {
+      mainWindow.webContents.focus();
+    }
+  }
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 1320,
-    height: 840,
-    title: 'Sistema de Servicio Técnico & POS 58mm',
+    width: 1360,
+    height: 860,
+    focusable: true,
+    show: true,
+    title: 'Servicio Técnico de Electrodomésticos & POS 58mm',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -23,6 +36,10 @@ function createWindow() {
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
+
+  mainWindow.webContents.on('did-finish-load', () => {
+    devolverFoco();
+  });
 }
 
 app.whenReady().then(() => {
@@ -30,7 +47,12 @@ app.whenReady().then(() => {
   createWindow();
 });
 
-// --- TASA DE CAMBIO (BCV / OFICIAL + MANUAL) ---
+ipcMain.handle('ventana:enfocar', () => {
+  devolverFoco();
+  return { ok: true };
+});
+
+// --- TASA DE CAMBIO ---
 ipcMain.handle('tasa:obtener', () => {
   return getDb().prepare('SELECT * FROM tasas_cambio ORDER BY id DESC LIMIT 1').get();
 });
@@ -51,11 +73,11 @@ ipcMain.handle('tasa:sincronizarOficial', async () => {
     }
     return { ok: false, error: 'Respuesta sin tasa válida' };
   } catch (err) {
-    return { ok: false, error: 'Sin conexión a internet. Puede ingresar la tasa manualmente.' };
+    return { ok: false, error: 'Sin conexión a internet. Ingrese la tasa manualmente.' };
   }
 });
 
-// --- CLIENTES FRECUENTES Y SU HISTORIAL ---
+// --- CLIENTES ---
 ipcMain.handle('clientes:listar', () => {
   return getDb().prepare('SELECT * FROM clientes ORDER BY nombre ASC').all();
 });
@@ -67,14 +89,179 @@ ipcMain.handle('clientes:crear', (_, c) => {
   return { id: info.lastInsertRowid };
 });
 
+ipcMain.handle('clientes:actualizar', (_, c) => {
+  getDb().prepare(
+    'UPDATE clientes SET nombre=?, telefono=?, cedula_rif=?, direccion=?, notas=? WHERE id=?'
+  ).run(c.nombre, c.telefono || '', c.cedula_rif || '', c.direccion || '', c.notas || '', c.id);
+  return { ok: true };
+});
+
+ipcMain.handle('clientes:eliminar', (_, id) => {
+  getDb().prepare('DELETE FROM clientes WHERE id = ?').run(id);
+  return { ok: true };
+});
+
 ipcMain.handle('clientes:historial', (_, clienteId) => {
   const db = getDb();
   const ordenes = db.prepare('SELECT * FROM ordenes_servicio WHERE cliente_id = ? ORDER BY id DESC').all(clienteId);
   const ventas = db.prepare('SELECT * FROM ventas_directas WHERE cliente_id = ? ORDER BY id DESC').all(clienteId);
-  return { ordenes, ventas };
+  const equipos = db.prepare('SELECT * FROM electrodomesticos WHERE cliente_id = ? ORDER BY id DESC').all(clienteId);
+  const facturas = db.prepare('SELECT * FROM facturas WHERE cliente_id = ? ORDER BY id DESC').all(clienteId);
+  return { ordenes, ventas, equipos, facturas };
 });
 
-// --- INVENTARIO Y REPUESTOS ---
+// --- ELECTRODOMÉSTICOS ---
+ipcMain.handle('equipos:listar', () => {
+  return getDb().prepare(`
+    SELECT e.*, c.nombre AS cliente_nombre, c.telefono AS cliente_telefono
+    FROM electrodomesticos e
+    LEFT JOIN clientes c ON c.id = e.cliente_id
+    ORDER BY e.id DESC
+  `).all();
+});
+
+ipcMain.handle('equipos:crear', (_, eq) => {
+  const info = getDb().prepare(
+    'INSERT INTO electrodomesticos (cliente_id, tipo_equipo, marca, modelo, serial_equipo, notas) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(eq.cliente_id, eq.tipo_equipo, eq.marca || '', eq.modelo || '', eq.serial_equipo || '', eq.notas || '');
+  return { id: info.lastInsertRowid };
+});
+
+ipcMain.handle('equipos:eliminar', (_, id) => {
+  getDb().prepare('DELETE FROM electrodomesticos WHERE id = ?').run(id);
+  return { ok: true };
+});
+
+// --- CITAS ---
+ipcMain.handle('citas:listar', () => {
+  return getDb().prepare(`
+    SELECT ct.*, c.nombre AS cliente_nombre, c.telefono AS cliente_telefono,
+           COALESCE(e.tipo_equipo || ' ' || COALESCE(e.marca, '') || ' ' || COALESCE(e.modelo, ''), 'Electrodoméstico') AS equipo_nombre
+    FROM citas ct
+    LEFT JOIN clientes c ON c.id = ct.cliente_id
+    LEFT JOIN electrodomesticos e ON e.id = ct.electrodomestico_id
+    ORDER BY ct.fecha_hora ASC, ct.id DESC
+  `).all();
+});
+
+ipcMain.handle('citas:crear', (_, ct) => {
+  const codigo = 'CIT-' + Date.now().toString().slice(-6);
+  const info = getDb().prepare(`
+    INSERT INTO citas (codigo_cita, cliente_id, electrodomestico_id, fecha_hora, modalidad, direccion_visita, motivo, estado)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'PROGRAMADA')
+  `).run(
+    codigo,
+    Number(ct.cliente_id),
+    ct.electrodomestico_id ? Number(ct.electrodomestico_id) : null,
+    ct.fecha_hora,
+    ct.modalidad || 'DOMICILIO',
+    ct.direccion_visita || '',
+    ct.motivo || ''
+  );
+  return { id: info.lastInsertRowid, codigo_cita: codigo };
+});
+
+ipcMain.handle('citas:cambiarEstado', (_, { id, estado }) => {
+  getDb().prepare('UPDATE citas SET estado = ? WHERE id = ?').run(estado, id);
+  return { ok: true };
+});
+
+ipcMain.handle('citas:eliminar', (_, id) => {
+  getDb().prepare('DELETE FROM citas WHERE id = ?').run(id);
+  return { ok: true };
+});
+
+// --- PRESUPUESTOS ---
+ipcMain.handle('presupuestos:listar', () => {
+  return getDb().prepare(`
+    SELECT p.*, c.nombre AS cliente_nombre, c.telefono AS cliente_telefono
+    FROM presupuestos p
+    LEFT JOIN clientes c ON c.id = p.cliente_id
+    ORDER BY p.id DESC
+  `).all();
+});
+
+ipcMain.handle('presupuestos:crear', (_, p) => {
+  const codigo = 'PRE-' + Date.now().toString().slice(-6);
+  const mano = Number(p.mano_obra_usd || 0);
+  const rep = Number(p.repuestos_usd || 0);
+  const tras = Number(p.traslado_usd || 0);
+  const total = mano + rep + tras;
+  const info = getDb().prepare(`
+    INSERT INTO presupuestos (
+      codigo_presupuesto, cliente_id, electrodomestico_id, equipo_resumen,
+      falla_detectada, diagnostico_tecnico, mano_obra_usd, repuestos_usd,
+      traslado_usd, total_usd, tasa_aplicada_bs, estado
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDIENTE')
+  `).run(
+    codigo,
+    Number(p.cliente_id),
+    p.electrodomestico_id ? Number(p.electrodomestico_id) : null,
+    p.equipo_resumen,
+    p.falla_detectada || '',
+    p.diagnostico_tecnico || '',
+    mano,
+    rep,
+    tras,
+    total,
+    Number(p.tasa_aplicada_bs)
+  );
+  return { id: info.lastInsertRowid, codigo_presupuesto: codigo };
+});
+
+ipcMain.handle('presupuestos:aOrden', (_, presupuestoId) => {
+  const db = getDb();
+  const tx = db.transaction(() => {
+    const pre = db.prepare('SELECT * FROM presupuestos WHERE id = ?').get(presupuestoId);
+    if (!pre) return { ok: false, error: 'Presupuesto no encontrado.' };
+    const codigoOrden = 'ORD-' + Date.now().toString().slice(-6);
+    const res = db.prepare(`
+      INSERT INTO ordenes_servicio (
+        codigo_orden, cliente_id, electrodomestico_id, equipo_descripcion,
+        falla_reportada, diagnostico_tecnico, modalidad, costo_traslado_usd,
+        mano_obra_usd, total_usd, tasa_aplicada_bs, estado
+      ) VALUES (?, ?, ?, ?, ?, ?, 'LOCAL', ?, ?, ?, ?, 'RECIBIDO')
+    `).run(
+      codigoOrden,
+      pre.cliente_id,
+      pre.electrodomestico_id || null,
+      pre.equipo_resumen,
+      pre.falla_detectada || '',
+      pre.diagnostico_tecnico || '',
+      pre.traslado_usd || 0,
+      pre.mano_obra_usd || 0,
+      pre.total_usd || 0,
+      pre.tasa_aplicada_bs
+    );
+    db.prepare("UPDATE presupuestos SET estado = 'APROBADO' WHERE id = ?").run(presupuestoId);
+    return { ok: true, id: res.lastInsertRowid, codigo_orden: codigoOrden };
+  });
+  return tx();
+});
+
+ipcMain.handle('presupuestos:eliminar', (_, id) => {
+  getDb().prepare('DELETE FROM presupuestos WHERE id = ?').run(id);
+  return { ok: true };
+});
+
+// --- SERVICIOS ---
+ipcMain.handle('servicios:listar', () => {
+  return getDb().prepare('SELECT * FROM catalogo_servicios ORDER BY nombre ASC').all();
+});
+
+ipcMain.handle('servicios:crear', (_, s) => {
+  const info = getDb().prepare(
+    'INSERT INTO catalogo_servicios (codigo, nombre, categoria, precio_base_usd, comision_pct) VALUES (?, ?, ?, ?, ?)'
+  ).run(s.codigo, s.nombre, s.categoria || 'Electrodomésticos', Number(s.precio_base_usd || 0), Number(s.comision_pct || 0));
+  return { id: info.lastInsertRowid };
+});
+
+ipcMain.handle('servicios:eliminar', (_, id) => {
+  getDb().prepare('DELETE FROM catalogo_servicios WHERE id = ?').run(id);
+  return { ok: true };
+});
+
+// --- INVENTARIO ---
 ipcMain.handle('inventario:listar', () => {
   return getDb().prepare('SELECT * FROM repuestos ORDER BY nombre ASC').all();
 });
@@ -88,12 +275,17 @@ ipcMain.handle('inventario:guardar', (_, item) => {
   } else {
     db.prepare(
       'INSERT INTO repuestos (codigo, nombre, categoria, precio_usd, stock_disponible, stock_minimo) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run(item.codigo, item.nombre, item.categoria || 'Repuesto', item.precio_usd, item.stock_disponible, item.stock_minimo || 1);
+    ).run(item.codigo, item.nombre, item.categoria || 'Repuesto de Electrodoméstico', item.precio_usd, item.stock_disponible, item.stock_minimo || 1);
   }
   return { ok: true };
 });
 
-// --- ÓRDENES DE SERVICIO (LOCAL / DOMICILIO) Y VALIDACIÓN ---
+ipcMain.handle('inventario:eliminar', (_, id) => {
+  getDb().prepare('DELETE FROM repuestos WHERE id = ?').run(id);
+  return { ok: true };
+});
+
+// --- ÓRDENES DE SERVICIO ---
 ipcMain.handle('ordenes:listar', () => {
   return getDb().prepare(`
     SELECT o.*, c.nombre as cliente_nombre, c.telefono as cliente_telefono
@@ -126,19 +318,34 @@ ipcMain.handle('ordenes:crear', (_, payload) => {
     const codigo = 'ORD-' + Date.now().toString().slice(-6);
     const totalRepuestos = (payload.repuestos || []).reduce((acc, r) => acc + r.precio_unitario_usd * r.cantidad, 0);
     const totalUsd = Number(payload.mano_obra_usd || 0) + Number(payload.costo_traslado_usd || 0) + totalRepuestos;
+    const abono = Number(payload.abono_usd || 0);
 
     const res = db.prepare(`
       INSERT INTO ordenes_servicio (
-        codigo_orden, cliente_id, equipo_descripcion, serial_imei, falla_reportada,
-        tecnico_asignado, modalidad, direccion_visita, referencia_visita,
-        costo_traslado_usd, mano_obra_usd, abono_usd, total_usd, tasa_aplicada_bs, estado
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        codigo_orden, cliente_id, electrodomestico_id, equipo_descripcion, serial_imei,
+        falla_reportada, diagnostico_tecnico, tecnico_asignado, comision_pct,
+        modalidad, direccion_visita, referencia_visita, costo_traslado_usd,
+        mano_obra_usd, abono_usd, total_usd, tasa_aplicada_bs, estado
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      codigo, payload.cliente_id, payload.equipo_descripcion, payload.serial_imei || '',
-      payload.falla_reportada || '', payload.tecnico_asignado || '', payload.modalidad,
-      payload.direccion_visita || '', payload.referencia_visita || '',
-      Number(payload.costo_traslado_usd || 0), Number(payload.mano_obra_usd || 0),
-      Number(payload.abono_usd || 0), totalUsd, Number(payload.tasa_aplicada_bs), 'RECIBIDO'
+      codigo,
+      payload.cliente_id,
+      payload.electrodomestico_id ? Number(payload.electrodomestico_id) : null,
+      payload.equipo_descripcion,
+      payload.serial_imei || '',
+      payload.falla_reportada || '',
+      payload.diagnostico_tecnico || '',
+      payload.tecnico_asignado || '',
+      Number(payload.comision_pct || 0),
+      payload.modalidad,
+      payload.direccion_visita || '',
+      payload.referencia_visita || '',
+      Number(payload.costo_traslado_usd || 0),
+      Number(payload.mano_obra_usd || 0),
+      abono,
+      totalUsd,
+      Number(payload.tasa_aplicada_bs),
+      'RECIBIDO'
     );
 
     const ordenId = res.lastInsertRowid;
@@ -150,10 +357,26 @@ ipcMain.handle('ordenes:crear', (_, payload) => {
       updRes.run(r.cantidad, r.repuesto_id);
     }
 
+    if (abono > 0) {
+      db.prepare(`
+        INSERT INTO pagos_clientes (referencia_codigo, cliente_id, monto_usd, tasa_aplicada_bs, metodo_pago, tipo_registro, nota)
+        VALUES (?, ?, ?, ?, ?, 'ABONO', 'Abono inicial de orden de servicio')
+      `).run(codigo, payload.cliente_id, abono, Number(payload.tasa_aplicada_bs), payload.metodo_pago || 'Efectivo / Pago Móvil');
+    }
+
     return { id: ordenId, codigo_orden: codigo };
   });
 
   return tx();
+});
+
+ipcMain.handle('ordenes:diagnostico', (_, { id, diagnostico_tecnico, estado }) => {
+  getDb().prepare('UPDATE ordenes_servicio SET diagnostico_tecnico = ?, estado = ? WHERE id = ?').run(
+    diagnostico_tecnico || '',
+    estado || 'EN DIAGNÓSTICO',
+    id
+  );
+  return { ok: true };
 });
 
 ipcMain.handle('ordenes:validarReparacion', (_, ordenId) => {
@@ -183,16 +406,17 @@ ipcMain.handle('ordenes:cambiarEstado', (_, { ordenId, estado }) => {
   return { ok: true };
 });
 
-// --- VENTAS DIRECTAS DE REPUESTOS ---
+// --- VENTAS DIRECTAS ---
 ipcMain.handle('ventas:crear', (_, payload) => {
   const db = getDb();
   const tx = db.transaction(() => {
     const codigo = 'VTA-' + Date.now().toString().slice(-6);
     const totalUsd = payload.items.reduce((acc, i) => acc + i.precio_unitario_usd * i.cantidad, 0);
+    const abono = Number(payload.abono_usd ?? totalUsd);
 
     const res = db.prepare(
-      'INSERT INTO ventas_directas (codigo_venta, cliente_id, total_usd, tasa_aplicada_bs, metodo_pago) VALUES (?, ?, ?, ?, ?)'
-    ).run(codigo, payload.cliente_id || null, totalUsd, Number(payload.tasa_aplicada_bs), payload.metodo_pago || 'Efectivo');
+      'INSERT INTO ventas_directas (codigo_venta, cliente_id, total_usd, abono_usd, tasa_aplicada_bs, metodo_pago) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(codigo, payload.cliente_id || null, totalUsd, abono, Number(payload.tasa_aplicada_bs), payload.metodo_pago || 'Efectivo');
 
     const ventaId = res.lastInsertRowid;
     const insItem = db.prepare('INSERT INTO venta_directa_items (venta_id, repuesto_id, cantidad, precio_unitario_usd) VALUES (?, ?, ?, ?)');
@@ -203,13 +427,56 @@ ipcMain.handle('ventas:crear', (_, payload) => {
       descStock.run(item.cantidad, item.repuesto_id);
     }
 
+    if (abono > 0) {
+      db.prepare(`
+        INSERT INTO pagos_clientes (referencia_codigo, cliente_id, monto_usd, tasa_aplicada_bs, metodo_pago, tipo_registro, nota)
+        VALUES (?, ?, ?, ?, ?, 'PAGO', 'Cobro de venta directa')
+      `).run(codigo, payload.cliente_id || null, abono, Number(payload.tasa_aplicada_bs), payload.metodo_pago || 'Efectivo');
+    }
+
     return { id: ventaId, codigo_venta: codigo };
   });
 
   return tx();
 });
 
-// --- REGISTRO UNIFICADO CON BÚSQUEDA ---
+// --- FACTURAS ---
+ipcMain.handle('facturas:listar', () => {
+  return getDb().prepare(`
+    SELECT f.*, c.nombre AS cliente_nombre, c.cedula_rif AS cliente_rif
+    FROM facturas f
+    LEFT JOIN clientes c ON c.id = f.cliente_id
+    ORDER BY f.id DESC
+  `).all();
+});
+
+ipcMain.handle('facturas:crear', (_, fac) => {
+  const numero = fac.numero_factura?.trim() || ('FAC-' + Date.now().toString().slice(-6));
+  const sub = Number(fac.subtotal_usd || 0);
+  const imp = Number(fac.impuesto_pct || 0);
+  const total = sub + (sub * imp) / 100;
+  const info = getDb().prepare(`
+    INSERT INTO facturas (numero_factura, cliente_id, referencia_codigo, concepto, subtotal_usd, impuesto_pct, total_usd, tasa_aplicada_bs, estado)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'EMITIDA')
+  `).run(
+    numero,
+    fac.cliente_id ? Number(fac.cliente_id) : null,
+    fac.referencia_codigo || '',
+    fac.concepto,
+    sub,
+    imp,
+    total,
+    Number(fac.tasa_aplicada_bs)
+  );
+  return { id: info.lastInsertRowid, numero_factura: numero };
+});
+
+ipcMain.handle('facturas:anular', (_, id) => {
+  getDb().prepare("UPDATE facturas SET estado = 'ANULADA' WHERE id = ?").run(id);
+  return { ok: true };
+});
+
+// --- REGISTRO UNIFICADO ---
 ipcMain.handle('registro:buscar', (_, termino = '') => {
   const db = getDb();
   const like = `%${termino}%`;
@@ -224,7 +491,7 @@ ipcMain.handle('registro:buscar', (_, termino = '') => {
         o.validada AS validada,
         COALESCE(c.nombre, 'Sin cliente') AS cliente,
         COALESCE(c.telefono, '') AS telefono,
-        o.equipo_descripcion || ' ' || COALESCE(o.serial_imei, '') AS detalle,
+        o.equipo_descripcion || ' ' || COALESCE(o.serial_imei, '') || ' ' || COALESCE(o.diagnostico_tecnico, '') AS detalle,
         o.total_usd AS total_usd,
         o.tasa_aplicada_bs AS tasa_bs,
         ROUND(o.total_usd * o.tasa_aplicada_bs, 2) AS total_bs,
@@ -256,7 +523,85 @@ ipcMain.handle('registro:buscar', (_, termino = '') => {
   `).all(like, like, like, like, like);
 });
 
-// --- PANEL ADMINISTRADOR ---
+// --- PAGOS Y GASTOS ---
+ipcMain.handle('pagos:listar', () => {
+  return getDb().prepare(`
+    SELECT pg.*, c.nombre AS cliente_nombre
+    FROM pagos_clientes pg
+    LEFT JOIN clientes c ON c.id = pg.cliente_id
+    ORDER BY pg.id DESC
+  `).all();
+});
+
+ipcMain.handle('pagos:registrar', (_, p) => {
+  const info = getDb().prepare(`
+    INSERT INTO pagos_clientes (referencia_codigo, cliente_id, monto_usd, tasa_aplicada_bs, metodo_pago, tipo_registro, nota)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    p.referencia_codigo || ('ABN-' + Date.now().toString().slice(-6)),
+    p.cliente_id ? Number(p.cliente_id) : null,
+    Number(p.monto_usd || 0),
+    Number(p.tasa_aplicada_bs),
+    p.metodo_pago || 'Pago Móvil',
+    p.tipo_registro || 'ABONO',
+    p.nota || ''
+  );
+  return { id: info.lastInsertRowid };
+});
+
+ipcMain.handle('gastos:listar', () => {
+  return getDb().prepare('SELECT * FROM gastos_taller ORDER BY id DESC').all();
+});
+
+ipcMain.handle('gastos:crear', (_, g) => {
+  const info = getDb().prepare(
+    'INSERT INTO gastos_taller (concepto, categoria, monto_usd, tasa_aplicada_bs) VALUES (?, ?, ?, ?)'
+  ).run(g.concepto, g.categoria || 'Operativo', Number(g.monto_usd || 0), Number(g.tasa_aplicada_bs));
+  return { id: info.lastInsertRowid };
+});
+
+// --- PROVEEDORES Y COMPRAS ---
+ipcMain.handle('proveedores:listar', () => {
+  return getDb().prepare('SELECT * FROM proveedores ORDER BY nombre ASC').all();
+});
+
+ipcMain.handle('proveedores:crear', (_, pr) => {
+  const info = getDb().prepare(
+    'INSERT INTO proveedores (nombre, telefono, rif, contacto, notas) VALUES (?, ?, ?, ?, ?)'
+  ).run(pr.nombre, pr.telefono || '', pr.rif || '', pr.contacto || '', pr.notas || '');
+  return { id: info.lastInsertRowid };
+});
+
+ipcMain.handle('compras:listar', () => {
+  return getDb().prepare(`
+    SELECT oc.*, pr.nombre AS proveedor_nombre, r.nombre AS repuesto_nombre
+    FROM ordenes_compra oc
+    LEFT JOIN proveedores pr ON pr.id = oc.proveedor_id
+    LEFT JOIN repuestos r ON r.id = oc.repuesto_id
+    ORDER BY oc.id DESC
+  `).all();
+});
+
+ipcMain.handle('compras:crear', (_, oc) => {
+  const db = getDb();
+  const tx = db.transaction(() => {
+    const codigo = 'CMP-' + Date.now().toString().slice(-6);
+    const cant = Number(oc.cantidad || 1);
+    const costoUnit = Number(oc.costo_unitario_usd || 0);
+    const totalUsd = cant * costoUnit;
+
+    const info = db.prepare(`
+      INSERT INTO ordenes_compra (codigo_compra, proveedor_id, repuesto_id, cantidad, costo_unitario_usd, total_usd, tasa_aplicada_bs, estado)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'RECIBIDA')
+    `).run(codigo, Number(oc.proveedor_id), Number(oc.repuesto_id), cant, costoUnit, totalUsd, Number(oc.tasa_aplicada_bs));
+
+    db.prepare('UPDATE repuestos SET stock_disponible = stock_disponible + ? WHERE id = ?').run(cant, Number(oc.repuesto_id));
+    return { id: info.lastInsertRowid, codigo_compra: codigo };
+  });
+  return tx();
+});
+
+// --- ADMIN ---
 ipcMain.handle('admin:obtenerTodo', () => {
   const db = getDb();
   const configRows = db.prepare('SELECT * FROM config_sistema').all();
@@ -274,6 +619,7 @@ ipcMain.handle('admin:guardarConfig', (_, { config, ui }) => {
 
   if (config) Object.entries(config).forEach(([k, v]) => upCfg.run(k, String(v)));
   if (ui) Object.entries(ui).forEach(([k, v]) => upUi.run(k, String(v)));
+  devolverFoco();
   return { ok: true };
 });
 
@@ -324,7 +670,6 @@ ipcMain.handle('admin:eliminarRegistro', (_, { tipo, id, codigo }) => {
   return { ok: true };
 });
 
-// --- REPORTE MENSUAL EN PDF (SOLO ADMINISTRADOR) ---
 ipcMain.handle('admin:generarPdfMes', async (_, { mesAnio }) => {
   const db = getDb();
   const likeMes = `${mesAnio}%`;
@@ -332,7 +677,7 @@ ipcMain.handle('admin:generarPdfMes', async (_, { mesAnio }) => {
   const ordenes = db.prepare(`
     SELECT o.codigo_orden AS codigo, 'REPARACION (' || o.modalidad || ')' AS tipo,
            COALESCE(c.nombre, 'Sin cliente') AS cliente, o.equipo_descripcion AS detalle,
-           o.mano_obra_usd, o.costo_traslado_usd, o.total_usd, o.tasa_aplicada_bs,
+           o.total_usd, o.tasa_aplicada_bs,
            ROUND(o.total_usd * o.tasa_aplicada_bs, 2) AS total_bs,
            o.estado, o.fecha_creacion AS fecha
     FROM ordenes_servicio o
@@ -344,8 +689,8 @@ ipcMain.handle('admin:generarPdfMes', async (_, { mesAnio }) => {
   const ventas = db.prepare(`
     SELECT v.codigo_venta AS codigo, 'VENTA DIRECTA' AS tipo,
            COALESCE(c.nombre, 'Cliente Mostrador') AS cliente,
-           'Venta de repuestos (' || v.metodo_pago || ')' AS detalle,
-           0 AS mano_obra_usd, 0 AS costo_traslado_usd, v.total_usd, v.tasa_aplicada_bs,
+           'Venta directa (' || v.metodo_pago || ')' AS detalle,
+           v.total_usd, v.tasa_aplicada_bs,
            ROUND(v.total_usd * v.tasa_aplicada_bs, 2) AS total_bs,
            'COMPLETADA' AS estado, v.fecha_venta AS fecha
     FROM ventas_directas v
@@ -418,6 +763,8 @@ ipcMain.handle('admin:generarPdfMes', async (_, { mesAnio }) => {
     filters: [{ name: 'Archivo PDF', extensions: ['pdf'] }]
   });
 
+  devolverFoco();
+
   if (saveDialog.canceled || !saveDialog.filePath) {
     return { ok: false, error: 'Guardado cancelado' };
   }
@@ -426,6 +773,7 @@ ipcMain.handle('admin:generarPdfMes', async (_, { mesAnio }) => {
   await pdfWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(htmlPdf));
   const pdfBuffer = await pdfWin.webContents.printToPDF({ printBackground: true, pageSize: 'A4' });
   pdfWin.close();
+  devolverFoco();
 
   fs.writeFileSync(saveDialog.filePath, pdfBuffer);
 
@@ -436,7 +784,7 @@ ipcMain.handle('admin:generarPdfMes', async (_, { mesAnio }) => {
   return { ok: true, ruta: saveDialog.filePath };
 });
 
-// --- IMPRESIÓN TÉRMICA 58MM (FREMORT FRM-58D) ---
+// --- IMPRESIÓN 58MM ---
 ipcMain.handle('impresora:listar', async () => {
   return await mainWindow.webContents.getPrintersAsync();
 });
@@ -456,16 +804,17 @@ ipcMain.handle('impresora:imprimir58mm', async (_, { htmlTicket, deviceName }) =
       },
       (success, failureReason) => {
         printWin.close();
+        devolverFoco();
         resolve({ ok: success, error: failureReason });
       }
     );
   });
 });
 
-// --- RESPALDO DE BASE DE DATOS A USB ---
 ipcMain.handle('db:respaldar', (_, destinoCarpeta) => {
-  const nombre = `respaldo_servicio_tecnico_${new Date().toISOString().slice(0, 10)}.db`;
+  const nombre = `respaldo_electrodomesticos_${new Date().toISOString().slice(0, 10)}.db`;
   const destino = path.join(destinoCarpeta, nombre);
   fs.copyFileSync(dbFilePath, destino);
+  devolverFoco();
   return { ok: true, destino };
 });
