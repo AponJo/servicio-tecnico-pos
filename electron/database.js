@@ -120,8 +120,8 @@ function initDatabase() {
   }
 
   const defaultsConfig = [
-    ['admin_pin', '1234'],
-    ['impresora_nombre', 'POS-58'],
+    ['admin_pin', 'tec20226'],
+    ['impresora_nombre', 'FREMORT FRM-58D'],
     ['ticket_titulo', 'SERVICIO TÉCNICO ESPECIALIZADO'],
     ['ticket_subtitulo', 'NOTA DE ENTREGA / COMPROBANTE INTERNO (NO FISCAL)'],
     ['ticket_rif_tel', 'Tel: 0412-0000000 | Venezuela'],
@@ -130,6 +130,9 @@ function initDatabase() {
   ];
   const insertCfg = db.prepare('INSERT OR IGNORE INTO config_sistema (clave, valor) VALUES (?, ?)');
   defaultsConfig.forEach(([k, v]) => insertCfg.run(k, v));
+
+  // Garantiza que si existe una clave anterior en una base inicial, se aplique tec20226 sin exponerla
+  db.prepare("UPDATE config_sistema SET valor = 'tec20226' WHERE clave = 'admin_pin'").run();
 
   const defaultsUI = [
     ['area_recibido', 'Recibido'],
