@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { initDatabase, getDb } = require('./database');
@@ -142,8 +142,6 @@ ipcMain.handle('ordenes:crear', (_, payload) => {
     );
 
     const ordenId = res.lastInsertRowid;
-
-    // RESERVA los repuestos (NO descuenta del stock_disponible hasta validar)
     const insRep = db.prepare('INSERT INTO orden_repuestos (orden_id, repuesto_id, cantidad, precio_unitario_usd, estado_stock) VALUES (?, ?, ?, ?, ?)');
     const updRes = db.prepare('UPDATE repuestos SET stock_reservado = stock_reservado + ? WHERE id = ?');
 
@@ -158,7 +156,6 @@ ipcMain.handle('ordenes:crear', (_, payload) => {
   return tx();
 });
 
-// REGLA CLAVE: Descontar repuestos SOLO cuando se valida la reparación
 ipcMain.handle('ordenes:validarReparacion', (_, ordenId) => {
   const db = getDb();
   const tx = db.transaction(() => {
@@ -166,7 +163,6 @@ ipcMain.handle('ordenes:validarReparacion', (_, ordenId) => {
     if (!orden || orden.validada === 1) return { ok: false, error: 'La orden ya fue validada previamente.' };
 
     const items = db.prepare("SELECT * FROM orden_repuestos WHERE orden_id = ? AND estado_stock = 'RESERVADO'").all(ordenId);
-
     const descStock = db.prepare('UPDATE repuestos SET stock_disponible = stock_disponible - ?, stock_reservado = MAX(0, stock_reservado - ?) WHERE id = ?');
     const markItem = db.prepare("UPDATE orden_repuestos SET estado_stock = 'DESCONTADO' WHERE id = ?");
 
@@ -260,7 +256,7 @@ ipcMain.handle('registro:buscar', (_, termino = '') => {
   `).all(like, like, like, like, like);
 });
 
-// --- PANEL ADMINISTRADOR (CONFIG, ETIQUETAS, EDICIÓN, ELIMINACIÓN, AUDITORÍA) ---
+// --- PANEL ADMINISTRADOR ---
 ipcMain.handle('admin:obtenerTodo', () => {
   const db = getDb();
   const configRows = db.prepare('SELECT * FROM config_sistema').all();
@@ -328,6 +324,118 @@ ipcMain.handle('admin:eliminarRegistro', (_, { tipo, id, codigo }) => {
   return { ok: true };
 });
 
+// --- REPORTE MENSUAL EN PDF (SOLO ADMINISTRADOR) ---
+ipcMain.handle('admin:generarPdfMes', async (_, { mesAnio }) => {
+  const db = getDb();
+  const likeMes = `${mesAnio}%`;
+
+  const ordenes = db.prepare(`
+    SELECT o.codigo_orden AS codigo, 'REPARACION (' || o.modalidad || ')' AS tipo,
+           COALESCE(c.nombre, 'Sin cliente') AS cliente, o.equipo_descripcion AS detalle,
+           o.mano_obra_usd, o.costo_traslado_usd, o.total_usd, o.tasa_aplicada_bs,
+           ROUND(o.total_usd * o.tasa_aplicada_bs, 2) AS total_bs,
+           o.estado, o.fecha_creacion AS fecha
+    FROM ordenes_servicio o
+    LEFT JOIN clientes c ON c.id = o.cliente_id
+    WHERE o.fecha_creacion LIKE ?
+    ORDER BY o.fecha_creacion ASC
+  `).all(likeMes);
+
+  const ventas = db.prepare(`
+    SELECT v.codigo_venta AS codigo, 'VENTA DIRECTA' AS tipo,
+           COALESCE(c.nombre, 'Cliente Mostrador') AS cliente,
+           'Venta de repuestos (' || v.metodo_pago || ')' AS detalle,
+           0 AS mano_obra_usd, 0 AS costo_traslado_usd, v.total_usd, v.tasa_aplicada_bs,
+           ROUND(v.total_usd * v.tasa_aplicada_bs, 2) AS total_bs,
+           'COMPLETADA' AS estado, v.fecha_venta AS fecha
+    FROM ventas_directas v
+    LEFT JOIN clientes c ON c.id = v.cliente_id
+    WHERE v.fecha_venta LIKE ?
+    ORDER BY v.fecha_venta ASC
+  `).all(likeMes);
+
+  const filas = [...ordenes, ...ventas].sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+  const totalUsdMes = filas.reduce((acc, r) => acc + Number(r.total_usd || 0), 0);
+  const totalBsMes = filas.reduce((acc, r) => acc + Number(r.total_bs || 0), 0);
+
+  const htmlFilas = filas.map((r) => `
+    <tr>
+      <td>${r.codigo}</td>
+      <td>${String(r.fecha).slice(0, 10)}</td>
+      <td>${r.tipo}</td>
+      <td>${r.cliente}</td>
+      <td>${r.detalle}</td>
+      <td style="text-align:right">$${Number(r.total_usd).toFixed(2)}</td>
+      <td style="text-align:right">Bs. ${Number(r.total_bs).toFixed(2)}</td>
+      <td>${r.estado}</td>
+    </tr>
+  `).join('');
+
+  const htmlPdf = `<!DOCTYPE html>
+  <html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { font-family: Arial, sans-serif; font-size: 11px; color: #111; margin: 20px; }
+      h1 { font-size: 18px; margin-bottom: 4px; }
+      .meta { color: #555; margin-bottom: 14px; font-size: 11px; }
+      table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+      th, td { border: 1px solid #ccc; padding: 6px; text-align: left; }
+      th { background: #f1f5f9; }
+      .resumen { margin-top: 16px; padding: 10px; background: #f8fafc; border: 1px solid #cbd5e1; font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <h1>Reporte Mensual de Transacciones — ${mesAnio}</h1>
+    <div class="meta">Uso exclusivo de Administración • Generado el ${new Date().toLocaleString('es-VE')} • Total registros: ${filas.length}</div>
+    <table>
+      <thead>
+        <tr>
+          <th>Código</th>
+          <th>Fecha</th>
+          <th>Tipo</th>
+          <th>Cliente</th>
+          <th>Detalle</th>
+          <th>Monto USD</th>
+          <th>Monto Bs.</th>
+          <th>Estado</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${htmlFilas || '<tr><td colspan="8" style="text-align:center">No hay transacciones registradas en este mes.</td></tr>'}
+      </tbody>
+    </table>
+    <div class="resumen">
+      <strong>Total del mes en USD:</strong> $${totalUsdMes.toFixed(2)} &nbsp;|&nbsp;
+      <strong>Total del mes en Bs.:</strong> Bs. ${totalBsMes.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+    </div>
+  </body>
+  </html>`;
+
+  const saveDialog = await dialog.showSaveDialog(mainWindow, {
+    title: 'Guardar Reporte Mensual en PDF',
+    defaultPath: path.join(app.getPath('documents'), `Reporte_Transacciones_${mesAnio}.pdf`),
+    filters: [{ name: 'Archivo PDF', extensions: ['pdf'] }]
+  });
+
+  if (saveDialog.canceled || !saveDialog.filePath) {
+    return { ok: false, error: 'Guardado cancelado' };
+  }
+
+  const pdfWin = new BrowserWindow({ show: false });
+  await pdfWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(htmlPdf));
+  const pdfBuffer = await pdfWin.webContents.printToPDF({ printBackground: true, pageSize: 'A4' });
+  pdfWin.close();
+
+  fs.writeFileSync(saveDialog.filePath, pdfBuffer);
+
+  db.prepare('INSERT INTO auditoria_cambios (tabla, registro_id, accion, detalle) VALUES (?, ?, ?, ?)').run(
+    'reporte_mensual', mesAnio, 'PDF', `Exportado PDF mensual (${filas.length} transacciones)`
+  );
+
+  return { ok: true, ruta: saveDialog.filePath };
+});
+
 // --- IMPRESIÓN TÉRMICA 58MM (FREMORT FRM-58D) ---
 ipcMain.handle('impresora:listar', async () => {
   return await mainWindow.webContents.getPrintersAsync();
@@ -344,7 +452,7 @@ ipcMain.handle('impresora:imprimir58mm', async (_, { htmlTicket, deviceName }) =
         deviceName: deviceName || '',
         printBackground: true,
         margins: { marginType: 'none' },
-        pageSize: { width: 58000, height: 200000 } // 58mm en micrones
+        pageSize: { width: 58000, height: 200000 }
       },
       (success, failureReason) => {
         printWin.close();
