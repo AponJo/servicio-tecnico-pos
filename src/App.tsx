@@ -1,4 +1,20 @@
 import React, { useEffect, useState } from 'react';
+import {
+  Wrench,
+  ShoppingBag,
+  Search,
+  Package,
+  Users,
+  ShieldCheck,
+  Printer,
+  RefreshCw,
+  CheckCircle2,
+  Trash2,
+  Edit3,
+  FileText,
+  HardDriveDownload,
+  Lock
+} from 'lucide-react';
 
 declare global {
   interface Window {
@@ -6,63 +22,91 @@ declare global {
   }
 }
 
-export default function App() {
-  const [tab, setTab] = useState<'registro' | 'nueva_orden' | 'venta_directa' | 'inventario' | 'clientes' | 'admin'>('registro');
-  const [tasa, setTasa] = useState<number>(50);
-  const [fuenteTasa, setFuenteTasa] = useState<string>('INICIAL');
-  const [tasaManualInput, setTasaManualInput] = useState<string>('');
+type TabKey = 'registro' | 'nueva_orden' | 'venta_directa' | 'inventario' | 'clientes' | 'admin';
 
-  const [config, setConfig] = useState<any>({});
-  const [ui, setUi] = useState<any>({});
-  const [auditoria, setAuditoria] = useState<any[]>([]);
-  const [impresoras, setImpresoras] = useState<any[]>([]);
+const fmtBs = (montoUsd: number, tasa: number) => {
+  const val = Number(montoUsd || 0) * Number(tasa || 0);
+  return `Bs. ${val.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
+export default function App() {
+  const [tab, setTab] = useState<TabKey>('registro');
+  const [tasaInfo, setTasaInfo] = useState<{ tasa_bs: number; fuente: string }>({ tasa_bs: 50, fuente: 'INICIAL' });
+  const [tasaManualInput, setTasaManualInput] = useState('');
+
+  const [registros, setRegistros] = useState<any[]>([]);
+  const [busqueda, setBusqueda] = useState('');
 
   const [clientes, setClientes] = useState<any[]>([]);
-  const [inventario, setInventario] = useState<any[]>([]);
-  const [registros, setRegistros] = useState<any[]>([]);
-  const [busqueda, setBusqueda] = useState<string>('');
+  const [clienteSeleccionadoHistorial, setClienteSeleccionadoHistorial] = useState<any>(null);
+  const [historialClienteData, setHistorialClienteData] = useState<{ ordenes: any[]; ventas: any[] }>({ ordenes: [], ventas: [] });
+  const [nuevoCliente, setNuevoCliente] = useState({ nombre: '', telefono: '', cedula_rif: '', direccion: '', notas: '' });
 
-  const [clienteId, setClienteId] = useState<string>('');
+  const [inventario, setInventario] = useState<any[]>([]);
+  const [formRepuesto, setFormRepuesto] = useState({
+    id: 0,
+    codigo: '',
+    nombre: '',
+    categoria: 'Repuesto',
+    precio_usd: '',
+    stock_disponible: '',
+    stock_minimo: '1'
+  });
+
+  // Nueva Orden (Local / Domicilio)
+  const [clienteIdOrden, setClienteIdOrden] = useState('');
   const [modalidad, setModalidad] = useState<'LOCAL' | 'DOMICILIO'>('LOCAL');
   const [equipoDesc, setEquipoDesc] = useState('');
   const [serialImei, setSerialImei] = useState('');
-  const [falla, setFalla] = useState('');
-  const [tecnico, setTecnico] = useState('');
+  const [fallaReportada, setFallaReportada] = useState('');
+  const [tecnicoAsignado, setTecnicoAsignado] = useState('');
   const [direccionVisita, setDireccionVisita] = useState('');
   const [referenciaVisita, setReferenciaVisita] = useState('');
   const [costoTraslado, setCostoTraslado] = useState('');
   const [manoObra, setManoObra] = useState('');
-  const [abono, setAbono] = useState('');
-  const [repuestosOrden, setRepuestosOrden] = useState<any[]>([]);
+  const [abonoUsd, setAbonoUsd] = useState('');
+  const [repuestosOrden, setRepuestosOrden] = useState<{ repuesto_id: number; nombre: string; cantidad: number; precio_unitario_usd: number }[]>([]);
+  const [repuestoSelId, setRepuestoSelId] = useState('');
+  const [repuestoSelCant, setRepuestoSelCant] = useState('1');
 
-  const [carritoVenta, setCarritoVenta] = useState<any[]>([]);
-  const [clienteVentaId, setClienteVentaId] = useState<string>('');
-  const [metodoPago, setMetodoPago] = useState('Pago Móvil / Efectivo');
+  // Venta Directa
+  const [clienteIdVenta, setClienteIdVenta] = useState('');
+  const [metodoPagoVenta, setMetodoPagoVenta] = useState('Efectivo / Pago Móvil');
+  const [carritoVenta, setCarritoVenta] = useState<{ repuesto_id: number; nombre: string; cantidad: number; precio_unitario_usd: number }[]>([]);
+  const [ventaRepId, setVentaRepId] = useState('');
+  const [ventaRepCant, setVentaRepCant] = useState('1');
 
-  const [nuevoRep, setNuevoRep] = useState({ codigo: '', nombre: '', categoria: 'Repuesto', precio_usd: '', stock_disponible: '', stock_minimo: '1' });
-
-  const [nuevoCli, setNuevoCli] = useState({ nombre: '', telefono: '', cedula_rif: '', direccion: '', notas: '' });
-  const [historialSel, setHistorialSel] = useState<any>(null);
-
+  // Admin & Ticket 58mm
+  const [adminPinInput, setAdminPinInput] = useState('');
   const [adminDesbloqueado, setAdminDesbloqueado] = useState(false);
-  const [pinInput, setPinInput] = useState('');
+  const [adminConfig, setAdminConfig] = useState<any>({});
+  const [adminUi, setAdminUi] = useState<any>({});
+  const [auditoria, setAuditoria] = useState<any[]>([]);
+  const [impresoras, setImpresoras] = useState<any[]>([]);
   const [mesReporte, setMesReporte] = useState(new Date().toISOString().slice(0, 7));
+  const [rutaRespaldoUsb, setRutaRespaldoUsb] = useState('');
+  const [ordenEditando, setOrdenEditando] = useState<any>(null);
 
   const cargarTodo = async () => {
-    const t = await window.api.obtenerTasa();
-    if (t) {
-      setTasa(t.tasa_bs);
-      setFuenteTasa(t.fuente);
+    if (!window.api) return;
+    const [tasa, cli, inv, reg, adm, prts] = await Promise.all([
+      window.api.obtenerTasa(),
+      window.api.listarClientes(),
+      window.api.listarInventario(),
+      window.api.buscarRegistro(busqueda),
+      window.api.obtenerAdmin(),
+      window.api.listarImpresoras()
+    ]);
+    if (tasa) setTasaInfo(tasa);
+    setClientes(cli || []);
+    setInventario(inv || []);
+    setRegistros(reg || []);
+    if (adm) {
+      setAdminConfig(adm.config || {});
+      setAdminUi(adm.ui || {});
+      setAuditoria(adm.auditoria || []);
     }
-    const adm = await window.api.obtenerAdmin();
-    setConfig(adm.config || {});
-    setUi(adm.ui || {});
-    setAuditoria(adm.auditoria || []);
-
-    setClientes(await window.api.listarClientes());
-    setInventario(await window.api.listarInventario());
-    setRegistros(await window.api.buscarRegistro(busqueda));
-    setImpresoras(await window.api.listarImpresoras());
+    setImpresoras(prts || []);
   };
 
   useEffect(() => {
@@ -70,636 +114,1073 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    window.api?.buscarRegistro(busqueda).then(setRegistros);
+    if (!window.api) return;
+    window.api.buscarRegistro(busqueda).then((res: any[]) => setRegistros(res || []));
   }, [busqueda]);
 
-  const fmtBs = (usd: number, tasaRef = tasa) =>
-    `Bs. ${(Number(usd || 0) * Number(tasaRef || 0)).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const handleSincronizarTasa = async () => {
+    const res = await window.api.sincronizarTasaOficial();
+    if (res.ok) {
+      await cargarTodo();
+      alert(`Tasa oficial actualizada: Bs. ${Number(res.tasa).toFixed(2)}`);
+    } else {
+      alert(res.error || 'No se pudo consultar la tasa oficial.');
+    }
+  };
 
-  const generarHtml58mm = (datos: {
-    codigo: string;
-    tipoTexto: string;
-    cliente: string;
-    detalle: string;
-    items: { nombre: string; cantidad: number; subtotalUsd: number }[];
-    manoObraUsd?: number;
-    trasladoUsd?: number;
-    abonoUsd?: number;
-    totalUsd: number;
-    tasaUsada: number;
-  }) => {
-    const filasItems = datos.items
-      .map(
-        (i) => `
-        <tr>
-          <td>${i.cantidad}x ${i.nombre}</td>
-          <td style="text-align:right">${fmtBs(i.subtotalUsd, datos.tasaUsada)}</td>
-        </tr>`
-      )
-      .join('');
+  const handleFijarTasaManual = async () => {
+    const num = Number(tasaManualInput);
+    if (!num || num <= 0) return alert('Ingrese una tasa válida mayor a 0.');
+    await window.api.actualizarTasaManual({ tasa_bs: num, fuente: 'MANUAL' });
+    setTasaManualInput('');
+    await cargarTodo();
+  };
 
-    return `<!DOCTYPE html>
+  const agregarRepuestoAOrden = () => {
+    const item = inventario.find((r) => String(r.id) === String(repuestoSelId));
+    const cant = Math.max(1, Number(repuestoSelCant || 1));
+    if (!item) return;
+    if (cant > item.stock_disponible) {
+      return alert(`Stock disponible insuficiente (${item.stock_disponible} disponibles).`);
+    }
+    setRepuestosOrden((prev) => {
+      const idx = prev.findIndex((p) => p.repuesto_id === item.id);
+      if (idx >= 0) {
+        const copia = [...prev];
+        copia[idx].cantidad += cant;
+        return copia;
+      }
+      return [...prev, { repuesto_id: item.id, nombre: item.nombre, cantidad: cant, precio_unitario_usd: Number(item.precio_usd) }];
+    });
+    setRepuestoSelId('');
+    setRepuestoSelCant('1');
+  };
+
+  const handleCrearOrden = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!clienteIdOrden || !equipoDesc.trim()) {
+      return alert('Seleccione un cliente y describa el equipo.');
+    }
+    const creada = await window.api.crearOrden({
+      cliente_id: Number(clienteIdOrden),
+      modalidad,
+      equipo_descripcion: equipoDesc.trim(),
+      serial_imei: serialImei.trim(),
+      falla_reportada: fallaReportada.trim(),
+      tecnico_asignado: tecnicoAsignado.trim(),
+      direccion_visita: modalidad === 'DOMICILIO' ? direccionVisita.trim() : '',
+      referencia_visita: modalidad === 'DOMICILIO' ? referenciaVisita.trim() : '',
+      costo_traslado_usd: modalidad === 'DOMICILIO' ? Number(costoTraslado || 0) : 0,
+      mano_obra_usd: Number(manoObra || 0),
+      abono_usd: Number(abonoUsd || 0),
+      tasa_aplicada_bs: Number(tasaInfo.tasa_bs),
+      repuestos: repuestosOrden
+    });
+
+    setClienteIdOrden('');
+    setEquipoDesc('');
+    setSerialImei('');
+    setFallaReportada('');
+    setTecnicoAsignado('');
+    setDireccionVisita('');
+    setReferenciaVisita('');
+    setCostoTraslado('');
+    setManoObra('');
+    setAbonoUsd('');
+    setRepuestosOrden([]);
+    await cargarTodo();
+    setTab('registro');
+    alert(`Orden ${creada.codigo_orden} registrada. Repuestos marcados como RESERVADOS hasta validar.`);
+  };
+
+  const handleValidarOrden = async (id: number) => {
+    const res = await window.api.validarReparacion(id);
+    if (res.ok) {
+      await cargarTodo();
+      alert('Reparación validada y repuestos descontados del inventario real.');
+    } else {
+      alert(res.error || 'No se pudo validar la reparación.');
+    }
+  };
+
+  const handleImprimirRegistro = async (reg: any) => {
+    const tasaReg = Number(reg.tasa_bs || tasaInfo.tasa_bs);
+    const totalBsTexto = fmtBs(Number(reg.total_usd || 0), tasaReg);
+    const titulo = adminConfig.ticket_titulo || 'SERVICIO TÉCNICO ESPECIALIZADO';
+    const subtitulo = adminConfig.ticket_subtitulo || 'NOTA DE ENTREGA / COMPROBANTE INTERNO (NO FISCAL)';
+    const contacto = adminConfig.ticket_rif_tel || '';
+    const pie = adminConfig.ticket_pie || '';
+    const mostrarTasa = adminConfig.ticket_mostrar_tasa === '1';
+
+    const htmlTicket = `<!DOCTYPE html>
     <html>
     <head>
       <meta charset="utf-8" />
       <style>
-        @page { size: 58mm auto; margin: 0; }
-        body {
-          width: 54mm;
-          margin: 0 auto;
-          padding: 2mm 1mm;
-          font-family: 'Courier New', monospace;
-          font-size: 11px;
-          color: #000;
-          line-height: 1.25;
-        }
+        body { width: 54mm; margin: 0 auto; padding: 4px; font-family: monospace; font-size: 10px; color: #000; }
         .center { text-align: center; }
         .bold { font-weight: bold; }
-        .line { border-top: 1px dashed #000; margin: 4px 0; }
-        table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
-        td { vertical-align: top; padding: 1px 0; }
+        .line { border-top: 1px dashed #000; margin: 5px 0; }
+        .row { display: flex; justify-content: space-between; margin: 2px 0; }
       </style>
     </head>
     <body>
-      <div class="center bold">${config.ticket_titulo || 'SERVICIO TÉCNICO'}</div>
-      <div class="center" style="font-size:9.5px">${config.ticket_subtitulo || 'COMPROBANTE NO FISCAL'}</div>
-      <div class="center" style="font-size:9.5px">${config.ticket_rif_tel || ''}</div>
+      <div class="center bold" style="font-size:12px;">${titulo}</div>
+      <div class="center" style="font-size:9px;">${subtitulo}</div>
+      ${contacto ? `<div class="center" style="font-size:9px;">${contacto}</div>` : ''}
       <div class="line"></div>
-      <div><span class="bold">Doc:</span> ${datos.codigo} (${datos.tipoTexto})</div>
-      <div><span class="bold">Fecha:</span> ${new Date().toLocaleString('es-VE')}</div>
-      <div><span class="bold">Cliente:</span> ${datos.cliente}</div>
-      <div><span class="bold">Detalle:</span> ${datos.detalle}</div>
+      <div><strong>Código:</strong> ${reg.codigo}</div>
+      <div><strong>Tipo:</strong> ${reg.tipo} (${reg.subtipo})</div>
+      <div><strong>Cliente:</strong> ${reg.cliente}</div>
+      <div><strong>Detalle:</strong> ${reg.detalle}</div>
+      <div><strong>Estado:</strong> ${reg.estado}</div>
+      ${mostrarTasa ? `<div><strong>Tasa ref.:</strong> Bs. ${tasaReg.toFixed(2)}</div>` : ''}
       <div class="line"></div>
-      <table>
-        ${filasItems}
-        ${datos.manoObraUsd ? `<tr><td>Mano de obra</td><td style="text-align:right">${fmtBs(datos.manoObraUsd, datos.tasaUsada)}</td></tr>` : ''}
-        ${datos.trasladoUsd ? `<tr><td>Servicio domicilio</td><td style="text-align:right">${fmtBs(datos.trasladoUsd, datos.tasaUsada)}</td></tr>` : ''}
-      </table>
+      <div class="row bold" style="font-size:12px;">
+        <span>TOTAL:</span>
+        <span>${totalBsTexto}</span>
+      </div>
       <div class="line"></div>
-      <table>
-        <tr class="bold">
-          <td>TOTAL A PAGAR:</td>
-          <td style="text-align:right">${fmtBs(datos.totalUsd, datos.tasaUsada)}</td>
-        </tr>
-        ${
-          datos.abonoUsd
-            ? `<tr><td>Abonado:</td><td style="text-align:right">${fmtBs(datos.abonoUsd, datos.tasaUsada)}</td></tr>
-               <tr class="bold"><td>Restante:</td><td style="text-align:right">${fmtBs(datos.totalUsd - datos.abonoUsd, datos.tasaUsada)}</td></tr>`
-            : ''
-        }
-      </table>
-      ${config.ticket_mostrar_tasa === '1' ? `<div style="font-size:9px;margin-top:3px;">Ref. tasa: Bs. ${datos.tasaUsada}</div>` : ''}
-      <div class="line"></div>
-      <div class="center" style="font-size:9.5px">${config.ticket_pie || ''}</div>
-      <br/><br/>
+      <div class="center" style="font-size:9px;">${pie}</div>
     </body>
     </html>`;
-  };
 
-  const imprimirRegistro = async (reg: any) => {
-    if (reg.tipo === 'ORDEN') {
-      const det = await window.api.detalleOrden(reg.id);
-      const html = generarHtml58mm({
-        codigo: det.orden.codigo_orden,
-        tipoTexto: det.orden.modalidad,
-        cliente: det.orden.cliente_nombre,
-        detalle: det.orden.equipo_descripcion,
-        items: det.items.map((it: any) => ({
-          nombre: it.repuesto_nombre,
-          cantidad: it.cantidad,
-          subtotalUsd: it.cantidad * it.precio_unitario_usd
-        })),
-        manoObraUsd: det.orden.mano_obra_usd,
-        trasladoUsd: det.orden.costo_traslado_usd,
-        abonoUsd: det.orden.abono_usd,
-        totalUsd: det.orden.total_usd,
-        tasaUsada: det.orden.tasa_aplicada_bs
-      });
-      await window.api.imprimir58mm({ htmlTicket: html, deviceName: config.impresora_nombre });
-    } else {
-      const html = generarHtml58mm({
-        codigo: reg.codigo,
-        tipoTexto: 'VENTA',
-        cliente: reg.cliente,
-        detalle: reg.detalle,
-        items: [{ nombre: 'Repuestos / Accesorios mostrador', cantidad: 1, subtotalUsd: reg.total_usd }],
-        totalUsd: reg.total_usd,
-        tasaUsada: reg.tasa_bs
-      });
-      await window.api.imprimir58mm({ htmlTicket: html, deviceName: config.impresora_nombre });
+    const res = await window.api.imprimir58mm({
+      htmlTicket,
+      deviceName: adminConfig.impresora_nombre || ''
+    });
+    if (!res?.ok) {
+      alert(res?.error || 'Enviado a cola de impresión.');
     }
   };
 
-  const guardarNuevaOrden = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!clienteId) return alert('Selecciona un cliente');
-    await window.api.crearOrden({
-      cliente_id: Number(clienteId),
-      equipo_descripcion: equipoDesc,
-      serial_imei: serialImei,
-      falla_reportada: falla,
-      tecnico_asignado: tecnico,
-      modalidad,
-      direccion_visita: direccionVisita,
-      referencia_visita: referenciaVisita,
-      costo_traslado_usd: modalidad === 'DOMICILIO' ? Number(costoTraslado || 0) : 0,
-      mano_obra_usd: Number(manoObra || 0),
-      abono_usd: Number(abono || 0),
-      tasa_aplicada_bs: tasa,
-      repuestos: repuestosOrden
+  const handleAgregarCarritoVenta = () => {
+    const item = inventario.find((r) => String(r.id) === String(ventaRepId));
+    const cant = Math.max(1, Number(ventaRepCant || 1));
+    if (!item) return;
+    if (cant > item.stock_disponible) {
+      return alert(`Stock disponible insuficiente (${item.stock_disponible}).`);
+    }
+    setCarritoVenta((prev) => {
+      const idx = prev.findIndex((p) => p.repuesto_id === item.id);
+      if (idx >= 0) {
+        const copia = [...prev];
+        copia[idx].cantidad += cant;
+        return copia;
+      }
+      return [...prev, { repuesto_id: item.id, nombre: item.nombre, cantidad: cant, precio_unitario_usd: Number(item.precio_usd) }];
     });
-    setEquipoDesc('');
-    setSerialImei('');
-    setFalla('');
-    setCostoTraslado('');
-    setManoObra('');
-    setAbono('');
-    setRepuestosOrden([]);
-    await cargarTodo();
-    setTab('registro');
+    setVentaRepId('');
+    setVentaRepCant('1');
   };
 
-  const validarOrden = async (id: number) => {
-    const res = await window.api.validarReparacion(id);
-    if (!res.ok) alert(res.error);
-    else alert('Reparación validada. Los repuestos reservados se han descontado del inventario.');
-    cargarTodo();
-  };
-
-  const procesarVentaDirecta = async () => {
-    if (carritoVenta.length === 0) return alert('Agrega al menos un repuesto');
-    await window.api.crearVentaDirecta({
-      cliente_id: clienteVentaId ? Number(clienteVentaId) : null,
-      tasa_aplicada_bs: tasa,
-      metodo_pago: metodoPago,
+  const handleCobrarVentaDirecta = async () => {
+    if (carritoVenta.length === 0) return alert('Agregue al menos un repuesto a la venta.');
+    const creada = await window.api.crearVentaDirecta({
+      cliente_id: clienteIdVenta ? Number(clienteIdVenta) : null,
+      metodo_pago: metodoPagoVenta,
+      tasa_aplicada_bs: Number(tasaInfo.tasa_bs),
       items: carritoVenta
     });
     setCarritoVenta([]);
+    setClienteIdVenta('');
     await cargarTodo();
     setTab('registro');
+    alert(`Venta ${creada.codigo_venta} registrada y stock descontado.`);
   };
 
+  const handleGuardarRepuesto = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formRepuesto.codigo.trim() || !formRepuesto.nombre.trim()) return;
+    await window.api.guardarInventario({
+      id: formRepuesto.id || undefined,
+      codigo: formRepuesto.codigo.trim(),
+      nombre: formRepuesto.nombre.trim(),
+      categoria: formRepuesto.categoria.trim() || 'Repuesto',
+      precio_usd: Number(formRepuesto.precio_usd || 0),
+      stock_disponible: Number(formRepuesto.stock_disponible || 0),
+      stock_minimo: Number(formRepuesto.stock_minimo || 1)
+    });
+    setFormRepuesto({ id: 0, codigo: '', nombre: '', categoria: 'Repuesto', precio_usd: '', stock_disponible: '', stock_minimo: '1' });
+    await cargarTodo();
+  };
+
+  const handleCrearCliente = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nuevoCliente.nombre.trim()) return;
+    await window.api.crearCliente(nuevoCliente);
+    setNuevoCliente({ nombre: '', telefono: '', cedula_rif: '', direccion: '', notas: '' });
+    await cargarTodo();
+  };
+
+  const handleVerHistorialCliente = async (cliente: any) => {
+    setClienteSeleccionadoHistorial(cliente);
+    const hist = await window.api.historialCliente(cliente.id);
+    setHistorialClienteData(hist || { ordenes: [], ventas: [] });
+  };
+
+  const handleDesbloquearAdmin = (e: React.FormEvent) => {
+    e.preventDefault();
+    const claveEsperada = String(adminConfig.admin_pin || 'tec20226');
+    if (adminPinInput === claveEsperada) {
+      setAdminDesbloqueado(true);
+      setAdminPinInput('');
+    } else {
+      alert('Clave incorrecta.');
+    }
+  };
+
+  const handleGuardarAdmin = async () => {
+    await window.api.guardarAdmin({ config: adminConfig, ui: adminUi });
+    await cargarTodo();
+    alert('Configuración guardada.');
+  };
+
+  const handleEliminarRegistro = async (reg: any) => {
+    if (!confirm(`¿Eliminar ${reg.codigo}? Esta acción revertirá el inventario asociado.`)) return;
+    if (!confirm(`Confirmación final: ¿desea eliminar permanentemente ${reg.codigo}?`)) return;
+    await window.api.eliminarRegistroAdmin({ tipo: reg.tipo, id: reg.id, codigo: reg.codigo });
+    await cargarTodo();
+  };
+
+  const totalEstimadoOrdenUsd =
+    Number(manoObra || 0) +
+    (modalidad === 'DOMICILIO' ? Number(costoTraslado || 0) : 0) +
+    repuestosOrden.reduce((acc, r) => acc + r.precio_unitario_usd * r.cantidad, 0);
+
+  const totalCarritoVentaUsd = carritoVenta.reduce((acc, i) => acc + i.precio_unitario_usd * i.cantidad, 0);
+
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="bg-slate-900 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
+      {/* Encabezado Superior y Tasa */}
+      <header className="bg-slate-900 text-white px-6 py-4 shadow flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-bold text-lg">{config.ticket_titulo || 'Servicio Técnico POS'}</h1>
-          <span className="text-xs text-slate-300">Impresora 58mm (Solo Bs.) • Base USD</span>
+          <h1 className="text-xl font-bold tracking-tight">
+            {adminConfig.ticket_titulo || 'SERVICIO TÉCNICO ESPECIALIZADO'}
+          </h1>
+          <p className="text-xs text-slate-300">
+            Impresora 58mm (Solo Bs.) • Base Interna USD • Tasa: <strong>Bs. {Number(tasaInfo.tasa_bs).toFixed(2)}</strong> ({tasaInfo.fuente})
+          </p>
         </div>
 
-        <div className="flex items-center gap-2 bg-slate-800 px-3 py-1.5 rounded-lg">
-          <span className="text-sm font-semibold text-emerald-400">
-            Tasa: Bs. {tasa.toFixed(2)} ({fuenteTasa})
-          </span>
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={async () => {
-              const r = await window.api.sincronizarTasaOficial();
-              if (!r.ok) alert(r.error);
-              cargarTodo();
-            }}
-            className="bg-emerald-600 hover:bg-emerald-500 text-xs px-2 py-1 rounded"
+            type="button"
+            onClick={handleSincronizarTasa}
+            className="bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold px-3 py-2 rounded flex items-center gap-1.5"
           >
-            Sincronizar BCV
+            <RefreshCw className="w-3.5 h-3.5" />
+            Sincronizar Tasa
           </button>
           <input
             type="number"
             step="0.01"
-            placeholder="Manual"
+            min="0"
+            placeholder="Tasa manual Bs."
             value={tasaManualInput}
             onChange={(e) => setTasaManualInput(e.target.value)}
-            className="w-20 text-black text-xs px-2 py-1 rounded"
+            className="bg-slate-800 border border-slate-700 text-white text-xs rounded px-2.5 py-2 w-32"
           />
           <button
-            onClick={async () => {
-              if (!tasaManualInput) return;
-              await window.api.actualizarTasaManual({ tasa_bs: Number(tasaManualInput), fuente: 'MANUAL' });
-              setTasaManualInput('');
-              cargarTodo();
-            }}
-            className="bg-blue-600 hover:bg-blue-500 text-xs px-2 py-1 rounded"
+            type="button"
+            onClick={handleFijarTasaManual}
+            className="bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold px-3 py-2 rounded"
           >
             Fijar
           </button>
         </div>
       </header>
 
-      <nav className="bg-white border-b px-4 py-2 flex flex-wrap gap-2">
-        {[
-          ['registro', '1. Registro y Buscador'],
-          ['nueva_orden', '2. Nueva Reparación (Local/Domicilio)'],
-          ['venta_directa', '3. Venta Directa Repuestos'],
-          ['inventario', '4. Inventario'],
-          ['clientes', '5. Clientes Frecuentes'],
-          ['admin', '6. Admin & Ticket 58mm']
-        ].map(([key, label]) => (
-          <button
-            key={key}
-            onClick={() => setTab(key as any)}
-            className={`px-3 py-1.5 rounded text-sm font-medium ${
-              tab === key ? 'bg-blue-600 text-white' : 'bg-slate-100 hover:bg-slate-200'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
+      {/* Navegación de Módulos */}
+      <nav className="bg-white border-b border-slate-200 px-6 py-2.5 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setTab('registro')}
+          className={`px-3.5 py-2 rounded-lg text-sm font-medium flex items-center gap-2 ${
+            tab === 'registro' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+          }`}
+        >
+          <Search className="w-4 h-4" />
+          1. Registro y Buscador
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('nueva_orden')}
+          className={`px-3.5 py-2 rounded-lg text-sm font-medium flex items-center gap-2 ${
+            tab === 'nueva_orden' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+          }`}
+        >
+          <Wrench className="w-4 h-4" />
+          2. Nueva Reparación (Local / Domicilio)
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('venta_directa')}
+          className={`px-3.5 py-2 rounded-lg text-sm font-medium flex items-center gap-2 ${
+            tab === 'venta_directa' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+          }`}
+        >
+          <ShoppingBag className="w-4 h-4" />
+          3. Venta Directa Repuestos
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('inventario')}
+          className={`px-3.5 py-2 rounded-lg text-sm font-medium flex items-center gap-2 ${
+            tab === 'inventario' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+          }`}
+        >
+          <Package className="w-4 h-4" />
+          4. Inventario
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('clientes')}
+          className={`px-3.5 py-2 rounded-lg text-sm font-medium flex items-center gap-2 ${
+            tab === 'clientes' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          5. Clientes Frecuentes
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('admin')}
+          className={`px-3.5 py-2 rounded-lg text-sm font-medium flex items-center gap-2 ${
+            tab === 'admin' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+          }`}
+        >
+          <ShieldCheck className="w-4 h-4" />
+          6. Admin & Ticket 58mm
+        </button>
       </nav>
 
-      <main className="p-4 flex-1 max-w-7xl w-full mx-auto">
+      {/* Contenido Principal */}
+      <main className="flex-1 p-6 max-w-7xl w-full mx-auto">
         {tab === 'registro' && (
-          <div className="bg-white p-4 rounded-lg shadow">
-            <div className="flex flex-wrap gap-3 justify-between items-center mb-4">
-              <h2 className="font-bold text-lg">Registro de Servicios, Reparaciones y Ventas</h2>
-              <input
-                type="text"
-                placeholder="Buscar por código, cliente, teléfono, equipo, serial o estado..."
-                value={busqueda}
-                onChange={(e) => setBusqueda(e.target.value)}
-                className="border rounded px-3 py-2 w-full md:w-96 text-sm"
-              />
+          <section className="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-lg font-bold">Registro Unificado de Servicios, Reparaciones y Ventas</h2>
+              <div className="relative w-full sm:w-80">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  placeholder="Buscar por código, cliente, teléfono o equipo..."
+                  value={busqueda}
+                  onChange={(e) => setBusqueda(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-sm border-collapse">
+              <table className="w-full text-sm text-left border-collapse">
                 <thead>
-                  <tr className="bg-slate-100 text-left border-b">
-                    <th className="p-2">Código</th>
-                    <th className="p-2">Tipo / Modalidad</th>
-                    <th className="p-2">Cliente</th>
-                    <th className="p-2">Detalle</th>
-                    <th className="p-2">Total USD</th>
-                    <th className="p-2">Equiv. Bs.</th>
-                    <th className="p-2">Estado</th>
-                    <th className="p-2">Acciones</th>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-xs uppercase">
+                    <th className="py-2.5 px-3">Código</th>
+                    <th className="py-2.5 px-3">Tipo / Modalidad</th>
+                    <th className="py-2.5 px-3">Cliente</th>
+                    <th className="py-2.5 px-3">Detalle</th>
+                    <th className="py-2.5 px-3 text-right">Ref. USD</th>
+                    <th className="py-2.5 px-3 text-right">Total Bs.</th>
+                    <th className="py-2.5 px-3">Estado</th>
+                    <th className="py-2.5 px-3 text-right">Acciones</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {registros.map((r) => (
-                    <tr key={`${r.tipo}-${r.id}`} className="border-b hover:bg-slate-50">
-                      <td className="p-2 font-mono font-bold">{r.codigo}</td>
-                      <td className="p-2">
-                        <span className="px-2 py-0.5 rounded text-xs bg-slate-200">{r.tipo} • {r.subtipo}</span>
-                      </td>
-                      <td className="p-2">{r.cliente} <div className="text-xs text-slate-500">{r.telefono}</div></td>
-                      <td className="p-2">{r.detalle}</td>
-                      <td className="p-2 font-semibold">${Number(r.total_usd).toFixed(2)}</td>
-                      <td className="p-2 font-semibold text-emerald-700">{fmtBs(r.total_usd, r.tasa_bs)}</td>
-                      <td className="p-2">
-                        <span className={`px-2 py-0.5 rounded text-xs font-semibold ${r.validada ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                          {r.estado}
+                <tbody className="divide-y divide-slate-100">
+                  {registros.map((reg) => (
+                    <tr key={`${reg.tipo}-${reg.id}`} className="hover:bg-slate-50">
+                      <td className="py-2.5 px-3 font-mono font-semibold">{reg.codigo}</td>
+                      <td className="py-2.5 px-3">
+                        <span className="px-2 py-0.5 rounded text-xs font-medium bg-slate-100 text-slate-700">
+                          {reg.tipo} • {reg.subtipo}
                         </span>
                       </td>
-                      <td className="p-2 flex flex-wrap gap-1">
-                        {r.tipo === 'ORDEN' && !r.validada && (
+                      <td className="py-2.5 px-3">
+                        <div className="font-medium">{reg.cliente}</div>
+                        {reg.telefono && <div className="text-xs text-slate-500">{reg.telefono}</div>}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-700">{reg.detalle}</td>
+                      <td className="py-2.5 px-3 text-right text-slate-500">${Number(reg.total_usd || 0).toFixed(2)}</td>
+                      <td className="py-2.5 px-3 text-right font-semibold text-emerald-700">
+                        {fmtBs(Number(reg.total_usd || 0), Number(reg.tasa_bs || tasaInfo.tasa_bs))}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <span
+                          className={`px-2 py-0.5 rounded text-xs font-semibold ${
+                            reg.validada === 1
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {reg.estado}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-right space-x-1.5 whitespace-nowrap">
+                        {reg.tipo === 'ORDEN' && reg.validada === 0 && (
                           <button
-                            onClick={() => validarOrden(r.id)}
-                            className="bg-emerald-600 text-white px-2 py-1 rounded text-xs"
+                            type="button"
+                            onClick={() => handleValidarOrden(reg.id)}
+                            className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs px-2.5 py-1.5 rounded inline-flex items-center gap-1"
                           >
-                            Validar Reparación
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Validar
                           </button>
                         )}
                         <button
-                          onClick={() => imprimirRegistro(r)}
-                          className="bg-slate-800 text-white px-2 py-1 rounded text-xs"
+                          type="button"
+                          onClick={() => handleImprimirRegistro(reg)}
+                          className="bg-slate-800 hover:bg-slate-700 text-white text-xs px-2.5 py-1.5 rounded inline-flex items-center gap-1"
                         >
-                          Imprimir 58mm (Bs.)
+                          <Printer className="w-3.5 h-3.5" />
+                          58mm
                         </button>
                         {adminDesbloqueado && (
-                          <button
-                            onClick={async () => {
-                              if (confirm(`¿Eliminar ${r.codigo}? Se revertirá el inventario.`)) {
-                                await window.api.eliminarRegistroAdmin({ tipo: r.tipo, id: r.id, codigo: r.codigo });
-                                cargarTodo();
-                              }
-                            }}
-                            className="bg-red-600 text-white px-2 py-1 rounded text-xs"
-                          >
-                            Eliminar
-                          </button>
+                          <>
+                            {reg.tipo === 'ORDEN' && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const det = await window.api.detalleOrden(reg.id);
+                                  setOrdenEditando(det?.orden || null);
+                                }}
+                                className="bg-amber-600 hover:bg-amber-500 text-white text-xs px-2 py-1.5 rounded inline-flex items-center"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleEliminarRegistro(reg)}
+                              className="bg-rose-600 hover:bg-rose-500 text-white text-xs px-2 py-1.5 rounded inline-flex items-center"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
                         )}
                       </td>
                     </tr>
                   ))}
+                  {registros.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="py-8 text-center text-slate-400">
+                        No hay registros que coincidan con la búsqueda.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
-          </div>
+
+            {ordenEditando && adminDesbloqueado && (
+              <div className="border-t pt-4 mt-4 bg-slate-50 p-4 rounded-lg space-y-3">
+                <h3 className="font-bold text-sm">Editar Orden {ordenEditando.codigo_orden} (Administrador)</h3>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
+                  <input
+                    type="text"
+                    value={ordenEditando.equipo_descripcion || ''}
+                    onChange={(e) => setOrdenEditando({ ...ordenEditando, equipo_descripcion: e.target.value })}
+                    className="border rounded p-2"
+                    placeholder="Equipo"
+                  />
+                  <input
+                    type="text"
+                    value={ordenEditando.tecnico_asignado || ''}
+                    onChange={(e) => setOrdenEditando({ ...ordenEditando, tecnico_asignado: e.target.value })}
+                    className="border rounded p-2"
+                    placeholder="Técnico"
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={ordenEditando.total_usd || 0}
+                    onChange={(e) => setOrdenEditando({ ...ordenEditando, total_usd: Number(e.target.value) })}
+                    className="border rounded p-2"
+                    placeholder="Total USD"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await window.api.editarOrdenAdmin(ordenEditando);
+                      setOrdenEditando(null);
+                      await cargarTodo();
+                    }}
+                    className="bg-slate-900 text-white text-xs px-4 py-2 rounded"
+                  >
+                    Guardar Cambios
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrdenEditando(null)}
+                    className="bg-slate-200 text-slate-700 text-xs px-4 py-2 rounded"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
         )}
 
         {tab === 'nueva_orden' && (
-          <form onSubmit={guardarNuevaOrden} className="bg-white p-4 rounded-lg shadow grid grid-cols-1 md:grid-cols-2 gap-4">
-            <h2 className="md:col-span-2 font-bold text-lg">Registrar Orden de Reparación</h2>
-
-            <div>
-              <label className="block text-xs font-semibold mb-1">Cliente</label>
-              <select value={clienteId} onChange={(e) => setClienteId(e.target.value)} className="border rounded p-2 w-full" required>
-                <option value="">-- Seleccionar Cliente --</option>
-                {clientes.map((c) => (
-                  <option key={c.id} value={c.id}>{c.nombre} ({c.telefono})</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold mb-1">Modalidad de Servicio</label>
-              <select value={modalidad} onChange={(e) => setModalidad(e.target.value as any)} className="border rounded p-2 w-full">
-                <option value="LOCAL">En el Local</option>
-                <option value="DOMICILIO">A Domicilio</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold mb-1">{ui.campo_equipo || 'Equipo / Modelo'}</label>
-              <input value={equipoDesc} onChange={(e) => setEquipoDesc(e.target.value)} className="border rounded p-2 w-full" required />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold mb-1">{ui.campo_serial || 'Serial / IMEI'}</label>
-              <input value={serialImei} onChange={(e) => setSerialImei(e.target.value)} className="border rounded p-2 w-full" />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold mb-1">{ui.campo_tecnico || 'Técnico Asignado'}</label>
-              <input value={tecnico} onChange={(e) => setTecnico(e.target.value)} className="border rounded p-2 w-full" />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold mb-1">Falla Reportada</label>
-              <input value={falla} onChange={(e) => setFalla(e.target.value)} className="border rounded p-2 w-full" />
-            </div>
-
-            {modalidad === 'DOMICILIO' && (
-              <>
-                <div>
-                  <label className="block text-xs font-semibold mb-1">Dirección de Visita a Domicilio</label>
-                  <input value={direccionVisita} onChange={(e) => setDireccionVisita(e.target.value)} className="border rounded p-2 w-full" required />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold mb-1">Costo Traslado (USD)</label>
-                  <input type="number" step="0.01" placeholder="Ej. 5.00" value={costoTraslado} onChange={(e) => setCostoTraslado(e.target.value)} className="border rounded p-2 w-full" />
-                </div>
-              </>
-            )}
-
-            <div>
-              <label className="block text-xs font-semibold mb-1">Mano de Obra (USD — Campo libre)</label>
-              <input type="number" step="0.01" min="0" placeholder="Escriba el monto de mano de obra (ej. 15.00)" value={manoObra} onChange={(e) => setManoObra(e.target.value)} className="border rounded p-2 w-full" />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold mb-1">Abono / Adelanto (USD)</label>
-              <input type="number" step="0.01" min="0" placeholder="Ej. 10.00" value={abono} onChange={(e) => setAbono(e.target.value)} className="border rounded p-2 w-full" />
-            </div>
-
-            <div className="md:col-span-2 border-t pt-3">
-              <label className="block text-xs font-semibold mb-2">Asignar Repuestos (Se reservan y se descuentan SOLO al validar)</label>
-              <div className="flex gap-2 mb-2">
-                <select
-                  onChange={(e) => {
-                    const rep = inventario.find((i) => i.id === Number(e.target.value));
-                    if (rep) {
-                      setRepuestosOrden([...repuestosOrden, { repuesto_id: rep.id, nombre: rep.nombre, cantidad: 1, precio_unitario_usd: rep.precio_usd }]);
-                    }
-                    e.target.value = '';
-                  }}
-                  className="border rounded p-2 flex-1"
+          <form onSubmit={handleCrearOrden} className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-lg font-bold">Nueva Orden de Servicio Técnico</h2>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setModalidad('LOCAL')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                    modalidad === 'LOCAL' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'
+                  }`}
                 >
-                  <option value="">+ Agregar repuesto del inventario...</option>
-                  {inventario.map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {i.codigo} - {i.nombre} (${i.precio_usd} | Disp: {i.stock_disponible - i.stock_reservado})
+                  En Local
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModalidad('DOMICILIO')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                    modalidad === 'DOMICILIO' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  A Domicilio
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Cliente</label>
+                <select
+                  value={clienteIdOrden}
+                  onChange={(e) => setClienteIdOrden(e.target.value)}
+                  className="border rounded-lg p-2.5 w-full bg-white"
+                  required
+                >
+                  <option value="">Seleccione un cliente...</option>
+                  {clientes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nombre} {c.telefono ? `(${c.telefono})` : ''}
                     </option>
                   ))}
                 </select>
               </div>
-              {repuestosOrden.map((r, idx) => (
-                <div key={idx} className="text-sm flex justify-between bg-slate-50 p-2 rounded mb-1">
-                  <span>{r.cantidad}x {r.nombre} (${r.precio_unitario_usd} c/u)</span>
-                  <button type="button" onClick={() => setRepuestosOrden(repuestosOrden.filter((_, i) => i !== idx))} className="text-red-600 text-xs">Quitar</button>
-                </div>
-              ))}
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">{adminUi.campo_equipo || 'Equipo / Modelo'}</label>
+                <input
+                  type="text"
+                  value={equipoDesc}
+                  onChange={(e) => setEquipoDesc(e.target.value)}
+                  placeholder="Ej. Laptop HP / Smartphone"
+                  className="border rounded-lg p-2.5 w-full"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">{adminUi.campo_serial || 'Serial / IMEI'}</label>
+                <input
+                  type="text"
+                  value={serialImei}
+                  onChange={(e) => setSerialImei(e.target.value)}
+                  className="border rounded-lg p-2.5 w-full"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">{adminUi.campo_tecnico || 'Técnico Asignado'}</label>
+                <input
+                  type="text"
+                  value={tecnicoAsignado}
+                  onChange={(e) => setTecnicoAsignado(e.target.value)}
+                  className="border rounded-lg p-2.5 w-full"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">Mano de Obra (USD — Campo libre)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="Escriba el monto de mano de obra"
+                  value={manoObra}
+                  onChange={(e) => setManoObra(e.target.value)}
+                  className="border rounded-lg p-2.5 w-full"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">Abono Inicial (USD)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="0.00"
+                  value={abonoUsd}
+                  onChange={(e) => setAbonoUsd(e.target.value)}
+                  className="border rounded-lg p-2.5 w-full"
+                />
+              </div>
+
+              {modalidad === 'DOMICILIO' && (
+                <>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Dirección de Visita</label>
+                    <input
+                      type="text"
+                      value={direccionVisita}
+                      onChange={(e) => setDireccionVisita(e.target.value)}
+                      className="border rounded-lg p-2.5 w-full"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Punto de Referencia</label>
+                    <input
+                      type="text"
+                      value={referenciaVisita}
+                      onChange={(e) => setReferenciaVisita(e.target.value)}
+                      className="border rounded-lg p-2.5 w-full"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Costo de Traslado (USD)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={costoTraslado}
+                      onChange={(e) => setCostoTraslado(e.target.value)}
+                      className="border rounded-lg p-2.5 w-full"
+                    />
+                  </div>
+                </>
+              )}
+
+              <div className="md:col-span-3">
+                <label className="block text-xs font-semibold mb-1">Falla Reportada / Observaciones</label>
+                <input
+                  type="text"
+                  value={fallaReportada}
+                  onChange={(e) => setFallaReportada(e.target.value)}
+                  className="border rounded-lg p-2.5 w-full"
+                />
+              </div>
             </div>
 
-            <div className="md:col-span-2 flex justify-end">
-              <button type="submit" className="bg-blue-600 text-white px-5 py-2 rounded font-semibold">Guardar Orden</button>
+            {/* Reserva de Repuestos */}
+            <div className="border-t pt-4 space-y-3">
+              <div className="text-sm font-bold">Repuestos a Reservar (se descuentan al validar la reparación)</div>
+              <div className="flex flex-wrap gap-2">
+                <select
+                  value={repuestoSelId}
+                  onChange={(e) => setRepuestoSelId(e.target.value)}
+                  className="border rounded-lg p-2 text-sm bg-white flex-1 min-w-[220px]"
+                >
+                  <option value="">Seleccionar repuesto...</option>
+                  {inventario
+                    .filter((r) => r.stock_disponible > 0)
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.nombre} — Disp: {r.stock_disponible} (${Number(r.precio_usd).toFixed(2)})
+                      </option>
+                    ))}
+                </select>
+                <input
+                  type="number"
+                  min="1"
+                  value={repuestoSelCant}
+                  onChange={(e) => setRepuestoSelCant(e.target.value)}
+                  className="border rounded-lg p-2 text-sm w-24"
+                />
+                <button
+                  type="button"
+                  onClick={agregarRepuestoAOrden}
+                  className="bg-slate-800 hover:bg-slate-700 text-white text-sm px-4 py-2 rounded-lg"
+                >
+                  Reservar
+                </button>
+              </div>
+
+              {repuestosOrden.length > 0 && (
+                <ul className="divide-y border rounded-lg text-sm">
+                  {repuestosOrden.map((item) => (
+                    <li key={item.repuesto_id} className="px-3 py-2 flex justify-between items-center">
+                      <span>
+                        {item.nombre} × {item.cantidad}
+                      </span>
+                      <span className="font-semibold">
+                        {fmtBs(item.precio_unitario_usd * item.cantidad, tasaInfo.tasa_bs)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="border-t pt-4 flex flex-wrap items-center justify-between gap-4">
+              <div className="text-sm">
+                Total Estimado: <strong className="text-lg text-emerald-700">{fmtBs(totalEstimadoOrdenUsd, tasaInfo.tasa_bs)}</strong>{' '}
+                <span className="text-slate-500">(Ref. ${totalEstimadoOrdenUsd.toFixed(2)})</span>
+              </div>
+              <button
+                type="submit"
+                className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-5 py-2.5 rounded-lg text-sm"
+              >
+                Registrar Orden y Reservar Repuestos
+              </button>
             </div>
           </form>
         )}
 
         {tab === 'venta_directa' && (
-          <div className="bg-white p-4 rounded-lg shadow space-y-4">
-            <h2 className="font-bold text-lg">Venta Directa de Repuestos en el Local</h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <select value={clienteVentaId} onChange={(e) => setClienteVentaId(e.target.value)} className="border rounded p-2">
-                <option value="">Cliente Mostrador (Opcional)</option>
-                {clientes.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
-              </select>
-              <input value={metodoPago} onChange={(e) => setMetodoPago(e.target.value)} placeholder="Método de pago" className="border rounded p-2" />
+          <section className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-4">
+            <h2 className="text-lg font-bold">Venta Directa de Repuestos</h2>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
               <select
-                onChange={(e) => {
-                  const rep = inventario.find((i) => i.id === Number(e.target.value));
-                  if (rep && rep.stock_disponible > 0) {
-                    setCarritoVenta([...carritoVenta, { repuesto_id: rep.id, nombre: rep.nombre, cantidad: 1, precio_unitario_usd: rep.precio_usd }]);
-                  }
-                  e.target.value = '';
-                }}
-                className="border rounded p-2"
+                value={clienteIdVenta}
+                onChange={(e) => setClienteIdVenta(e.target.value)}
+                className="border rounded-lg p-2.5 bg-white"
               >
-                <option value="">+ Agregar producto / repuesto...</option>
-                {inventario.map((i) => (
-                  <option key={i.id} value={i.id}>{i.nombre} - ${i.precio_usd} ({fmtBs(i.precio_usd)}) [Stock: {i.stock_disponible}]</option>
+                <option value="">Cliente Mostrador (Opcional)</option>
+                {clientes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nombre}
+                  </option>
                 ))}
               </select>
+              <input
+                type="text"
+                value={metodoPagoVenta}
+                onChange={(e) => setMetodoPagoVenta(e.target.value)}
+                placeholder="Método de pago"
+                className="border rounded-lg p-2.5"
+              />
+              <div className="flex gap-2">
+                <select
+                  value={ventaRepId}
+                  onChange={(e) => setVentaRepId(e.target.value)}
+                  className="border rounded-lg p-2.5 bg-white flex-1"
+                >
+                  <option value="">Repuesto...</option>
+                  {inventario
+                    .filter((r) => r.stock_disponible > 0)
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.nombre} (Disp: {r.stock_disponible})
+                      </option>
+                    ))}
+                </select>
+                <input
+                  type="number"
+                  min="1"
+                  value={ventaRepCant}
+                  onChange={(e) => setVentaRepCant(e.target.value)}
+                  className="border rounded-lg p-2.5 w-20"
+                />
+                <button
+                  type="button"
+                  onClick={handleAgregarCarritoVenta}
+                  className="bg-slate-800 text-white px-3 py-2 rounded-lg"
+                >
+                  +
+                </button>
+              </div>
             </div>
 
-            {carritoVenta.map((it, idx) => (
-              <div key={idx} className="flex justify-between items-center border-b py-2 text-sm">
-                <span>{it.cantidad}x {it.nombre}</span>
-                <span>${it.precio_unitario_usd} / {fmtBs(it.precio_unitario_usd)}</span>
-                <button onClick={() => setCarritoVenta(carritoVenta.filter((_, i) => i !== idx))} className="text-red-600 text-xs">Quitar</button>
-              </div>
-            ))}
+            <div className="border rounded-lg divide-y text-sm">
+              {carritoVenta.map((it) => (
+                <div key={it.repuesto_id} className="p-3 flex justify-between">
+                  <span>
+                    {it.nombre} × {it.cantidad}
+                  </span>
+                  <span className="font-semibold">{fmtBs(it.precio_unitario_usd * it.cantidad, tasaInfo.tasa_bs)}</span>
+                </div>
+              ))}
+              {carritoVenta.length === 0 && <div className="p-4 text-slate-400 text-center">Carrito vacío.</div>}
+            </div>
 
-            <button onClick={procesarVentaDirecta} className="bg-emerald-600 text-white px-4 py-2 rounded font-semibold">
-              Cobrar y Descontar Stock
-            </button>
-          </div>
+            <div className="flex items-center justify-between pt-2">
+              <div className="text-base font-bold text-emerald-700">
+                Total a Cobrar: {fmtBs(totalCarritoVentaUsd, tasaInfo.tasa_bs)}
+              </div>
+              <button
+                type="button"
+                onClick={handleCobrarVentaDirecta}
+                className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-5 py-2.5 rounded-lg text-sm"
+              >
+                Cobrar y Descontar Stock
+              </button>
+            </div>
+          </section>
         )}
 
         {tab === 'inventario' && (
-          <div className="space-y-4">
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                await window.api.guardarInventario({
-                  ...nuevoRep,
-                  precio_usd: Number(nuevoRep.precio_usd),
-                  stock_disponible: Number(nuevoRep.stock_disponible),
-                  stock_minimo: Number(nuevoRep.stock_minimo)
-                });
-                setNuevoRep({ codigo: '', nombre: '', categoria: 'Repuesto', precio_usd: '', stock_disponible: '', stock_minimo: '1' });
-                cargarTodo();
-              }}
-              className="bg-white p-4 rounded-lg shadow grid grid-cols-2 md:grid-cols-6 gap-2"
-            >
-              <input placeholder="Código" value={nuevoRep.codigo} onChange={(e) => setNuevoRep({ ...nuevoRep, codigo: e.target.value })} className="border p-2 rounded text-sm" required />
-              <input placeholder="Nombre repuesto/producto" value={nuevoRep.nombre} onChange={(e) => setNuevoRep({ ...nuevoRep, nombre: e.target.value })} className="border p-2 rounded text-sm md:col-span-2" required />
-              <input type="number" step="0.01" placeholder="Precio USD" value={nuevoRep.precio_usd} onChange={(e) => setNuevoRep({ ...nuevoRep, precio_usd: e.target.value })} className="border p-2 rounded text-sm" required />
-              <input type="number" placeholder="Cantidad" value={nuevoRep.stock_disponible} onChange={(e) => setNuevoRep({ ...nuevoRep, stock_disponible: e.target.value })} className="border p-2 rounded text-sm" required />
-              <button type="submit" className="bg-blue-600 text-white rounded text-sm font-semibold">Agregar</button>
+          <section className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-5">
+            <h2 className="text-lg font-bold">Inventario de Repuestos y Productos</h2>
+            <form onSubmit={handleGuardarRepuesto} className="grid grid-cols-1 md:grid-cols-6 gap-2.5 text-sm">
+              <input
+                type="text"
+                placeholder="Código"
+                value={formRepuesto.codigo}
+                onChange={(e) => setFormRepuesto({ ...formRepuesto, codigo: e.target.value })}
+                className="border rounded-lg p-2"
+                required
+              />
+              <input
+                type="text"
+                placeholder="Nombre del repuesto"
+                value={formRepuesto.nombre}
+                onChange={(e) => setFormRepuesto({ ...formRepuesto, nombre: e.target.value })}
+                className="border rounded-lg p-2 md:col-span-2"
+                required
+              />
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="Precio USD"
+                value={formRepuesto.precio_usd}
+                onChange={(e) => setFormRepuesto({ ...formRepuesto, precio_usd: e.target.value })}
+                className="border rounded-lg p-2"
+                required
+              />
+              <input
+                type="number"
+                min="0"
+                placeholder="Stock Disp."
+                value={formRepuesto.stock_disponible}
+                onChange={(e) => setFormRepuesto({ ...formRepuesto, stock_disponible: e.target.value })}
+                className="border rounded-lg p-2"
+                required
+              />
+              <button
+                type="submit"
+                className="bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg px-3 py-2"
+              >
+                {formRepuesto.id ? 'Actualizar' : 'Guardar'}
+              </button>
             </form>
 
-            <div className="bg-white p-4 rounded-lg shadow overflow-x-auto">
-              <h2 className="font-bold mb-2">Inventario Actual</h2>
-              <table className="w-full text-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left border-collapse">
                 <thead>
-                  <tr className="bg-slate-100 text-left border-b">
-                    <th className="p-2">Código</th>
-                    <th className="p-2">Producto / Repuesto</th>
-                    <th className="p-2">Precio USD</th>
-                    <th className="p-2">Precio Bs.</th>
-                    <th className="p-2">Disponible</th>
-                    <th className="p-2">Reservado (Sin validar)</th>
+                  <tr className="bg-slate-50 border-b text-xs uppercase text-slate-600">
+                    <th className="py-2 px-3">Código</th>
+                    <th className="py-2 px-3">Nombre</th>
+                    <th className="py-2 px-3 text-right">Precio USD</th>
+                    <th className="py-2 px-3 text-right">Precio Bs.</th>
+                    <th className="py-2 px-3 text-right">Disponible</th>
+                    <th className="py-2 px-3 text-right">Reservado</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {inventario.map((i) => (
-                    <tr key={i.id} className="border-b">
-                      <td className="p-2 font-mono">{i.codigo}</td>
-                      <td className="p-2">{i.nombre}</td>
-                      <td className="p-2">${Number(i.precio_usd).toFixed(2)}</td>
-                      <td className="p-2 text-emerald-700 font-semibold">{fmtBs(i.precio_usd)}</td>
-                      <td className="p-2 font-bold">{i.stock_disponible}</td>
-                      <td className="p-2 text-amber-700">{i.stock_reservado}</td>
+                <tbody className="divide-y">
+                  {inventario.map((r) => (
+                    <tr key={r.id}>
+                      <td className="py-2 px-3 font-mono">{r.codigo}</td>
+                      <td className="py-2 px-3 font-medium">{r.nombre}</td>
+                      <td className="py-2 px-3 text-right">${Number(r.precio_usd).toFixed(2)}</td>
+                      <td className="py-2 px-3 text-right font-semibold text-emerald-700">
+                        {fmtBs(Number(r.precio_usd), tasaInfo.tasa_bs)}
+                      </td>
+                      <td className="py-2 px-3 text-right">{r.stock_disponible}</td>
+                      <td className="py-2 px-3 text-right text-amber-700">{r.stock_reservado}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          </div>
+          </section>
         )}
 
         {tab === 'clientes' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bg-white p-4 rounded-lg shadow space-y-3">
-              <h2 className="font-bold">Registrar Cliente Frecuente</h2>
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  await window.api.crearCliente(nuevoCli);
-                  setNuevoCli({ nombre: '', telefono: '', cedula_rif: '', direccion: '', notas: '' });
-                  cargarTodo();
-                }}
-                className="space-y-2"
-              >
-                <input placeholder="Nombre completo" value={nuevoCli.nombre} onChange={(e) => setNuevoCli({ ...nuevoCli, nombre: e.target.value })} className="border p-2 rounded w-full text-sm" required />
-                <input placeholder="Teléfono / WhatsApp" value={nuevoCli.telefono} onChange={(e) => setNuevoCli({ ...nuevoCli, telefono: e.target.value })} className="border p-2 rounded w-full text-sm" />
-                <input placeholder="Cédula / RIF" value={nuevoCli.cedula_rif} onChange={(e) => setNuevoCli({ ...nuevoCli, cedula_rif: e.target.value })} className="border p-2 rounded w-full text-sm" />
-                <input placeholder="Dirección habitual (Domicilio)" value={nuevoCli.direccion} onChange={(e) => setNuevoCli({ ...nuevoCli, direccion: e.target.value })} className="border p-2 rounded w-full text-sm" />
-                <button type="submit" className="bg-blue-600 text-white px-4 py-2 rounded text-sm font-semibold">Guardar Cliente</button>
-              </form>
+          <section className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-5">
+            <h2 className="text-lg font-bold">Clientes Frecuentes e Historial</h2>
+            <form onSubmit={handleCrearCliente} className="grid grid-cols-1 md:grid-cols-4 gap-3 text-sm">
+              <input
+                type="text"
+                placeholder="Nombre completo *"
+                value={nuevoCliente.nombre}
+                onChange={(e) => setNuevoCliente({ ...nuevoCliente, nombre: e.target.value })}
+                className="border rounded-lg p-2.5"
+                required
+              />
+              <input
+                type="text"
+                placeholder="Teléfono"
+                value={nuevoCliente.telefono}
+                onChange={(e) => setNuevoCliente({ ...nuevoCliente, telefono: e.target.value })}
+                className="border rounded-lg p-2.5"
+              />
+              <input
+                type="text"
+                placeholder="Cédula / RIF"
+                value={nuevoCliente.cedula_rif}
+                onChange={(e) => setNuevoCliente({ ...nuevoCliente, cedula_rif: e.target.value })}
+                className="border rounded-lg p-2.5"
+              />
+              <button type="submit" className="bg-slate-900 text-white font-semibold rounded-lg px-4 py-2.5">
+                Guardar Cliente
+              </button>
+            </form>
 
-              <div className="border-t pt-3 space-y-1">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <ul className="divide-y border rounded-lg text-sm">
                 {clientes.map((c) => (
-                  <div key={c.id} className="flex justify-between items-center p-2 border rounded text-sm">
+                  <li key={c.id} className="p-3 flex items-center justify-between">
                     <div>
-                      <div className="font-bold">{c.nombre}</div>
-                      <div className="text-xs text-slate-500">{c.telefono} • {c.direccion}</div>
+                      <div className="font-semibold">{c.nombre}</div>
+                      <div className="text-xs text-slate-500">{c.telefono || 'Sin teléfono'}</div>
                     </div>
                     <button
-                      onClick={async () => setHistorialSel({ cliente: c, data: await window.api.historialCliente(c.id) })}
-                      className="bg-slate-800 text-white px-2 py-1 rounded text-xs"
+                      type="button"
+                      onClick={() => handleVerHistorialCliente(c)}
+                      className="bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs px-3 py-1.5 rounded font-medium"
                     >
                       Ver Historial
                     </button>
-                  </div>
+                  </li>
                 ))}
+              </ul>
+
+              <div className="border rounded-lg p-4 text-sm bg-slate-50">
+                {clienteSeleccionadoHistorial ? (
+                  <div className="space-y-2">
+                    <div className="font-bold">Historial de {clienteSeleccionadoHistorial.nombre}</div>
+                    <div className="text-xs font-semibold text-slate-600">Órdenes ({historialClienteData.ordenes.length})</div>
+                    <ul className="space-y-1">
+                      {historialClienteData.ordenes.map((o) => (
+                        <li key={o.id} className="bg-white p-2 rounded border text-xs">
+                          {o.codigo_orden} — {o.equipo_descripcion} ({o.estado}) — {fmtBs(o.total_usd, o.tasa_aplicada_bs)}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : (
+                  <div className="text-slate-400 text-center py-8">Seleccione un cliente para consultar su historial.</div>
+                )}
               </div>
             </div>
-
-            <div className="bg-white p-4 rounded-lg shadow">
-              <h2 className="font-bold mb-2">Historial del Cliente</h2>
-              {historialSel ? (
-                <div className="space-y-3 text-sm">
-                  <div className="p-2 bg-slate-100 rounded">
-                    <strong>{historialSel.cliente.nombre}</strong> — {historialSel.cliente.cedula_rif}
-                  </div>
-                  <div>
-                    <h3 className="font-semibold">Reparaciones ({historialSel.data.ordenes.length})</h3>
-                    {historialSel.data.ordenes.map((o: any) => (
-                      <div key={o.id} className="border-b py-1">{o.codigo_orden} • {o.equipo_descripcion} • ${o.total_usd} ({o.estado})</div>
-                    ))}
-                  </div>
-                  <div>
-                    <h3 className="font-semibold">Compras Directas ({historialSel.data.ventas.length})</h3>
-                    {historialSel.data.ventas.map((v: any) => (
-                      <div key={v.id} className="border-b py-1">{v.codigo_venta} • ${v.total_usd} • {v.fecha_venta}</div>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <p className="text-sm text-slate-500">Selecciona un cliente para ver sus reparaciones y compras.</p>
-              )}
-            </div>
-          </div>
+          </section>
         )}
 
         {tab === 'admin' && (
-          <div className="bg-white p-4 rounded-lg shadow space-y-4">
+          <section className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-6">
+            <h2 className="text-lg font-bold flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5" />
+              Panel de Administrador y Ticket 58mm
+            </h2>
+
             {!adminDesbloqueado ? (
-              <div className="max-w-xs space-y-2">
-                <h2 className="font-bold">Acceso Administrador (PIN por defecto: 1234)</h2>
-                <input type="password" value={pinInput} onChange={(e) => setPinInput(e.target.value)} placeholder="PIN Admin" className="border p-2 rounded w-full" />
+              <form onSubmit={handleDesbloquearAdmin} className="max-w-sm space-y-3">
+                <label className="block text-xs font-semibold">Clave de Administrador</label>
+                <input
+                  type="password"
+                  value={adminPinInput}
+                  onChange={(e) => setAdminPinInput(e.target.value)}
+                  className="border rounded-lg p-2.5 w-full text-sm"
+                  required
+                />
                 <button
-                  onClick={() => {
-                    if (pinInput === (config.admin_pin || '1234')) setAdminDesbloqueado(true);
-                    else alert('PIN incorrecto');
-                  }}
-                  className="bg-slate-900 text-white px-4 py-2 rounded text-sm"
+                  type="submit"
+                  className="bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold px-4 py-2.5 rounded-lg inline-flex items-center gap-2"
                 >
-                  Desbloquear
+                  <Lock className="w-4 h-4" />
+                  Ingresar
                 </button>
-              </div>
+              </form>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-2">
-                  <h3 className="font-bold">Diseñador de Comprobante No Fiscal (58mm - Solo Bs.)</h3>
-                  <label className="block text-xs">Impresora Windows (FREMORT FRM-58D)</label>
-                  <select
-                    value={config.impresora_nombre || ''}
-                    onChange={(e) => setConfig({ ...config, impresora_nombre: e.target.value })}
-                    className="border p-2 rounded w-full text-sm"
-                  >
-                    <option value="">-- Diálogo de Windows --</option>
-                    {impresoras.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
-                  </select>
-                  <input value={config.ticket_titulo || ''} onChange={(e) => setConfig({ ...config, ticket_titulo: e.target.value })} placeholder="Título del local" className="border p-2 rounded w-full text-sm" />
-                  <input value={config.ticket_subtitulo || ''} onChange={(e) => setConfig({ ...config, ticket_subtitulo: e.target.value })} placeholder="Subtítulo (No fiscal)" className="border p-2 rounded w-full text-sm" />
-                  <input value={config.ticket_rif_tel || ''} onChange={(e) => setConfig({ ...config, ticket_rif_tel: e.target.value })} placeholder="RIF / Teléfono / Dirección" className="border p-2 rounded w-full text-sm" />
-                  <textarea value={config.ticket_pie || ''} onChange={(e) => setConfig({ ...config, ticket_pie: e.target.value })} placeholder="Pie de página / Garantía" className="border p-2 rounded w-full text-sm" />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Título del Ticket (58mm)</label>
+                  <input
+                    type="text"
+                    value={adminConfig.ticket_titulo || ''}
+                    onChange={(e) => setAdminConfig({ ...adminConfig, ticket_titulo: e.target.value })}
+                    className="border rounded-lg p-2 w-full"
+                  />
                 </div>
 
-                <div className="space-y-2">
-                  <h3 className="font-bold">Renombrar Campos y Áreas</h3>
-                  {Object.entries(ui).map(([k, v]) => (
-                    <div key={k} className="flex gap-2 items-center">
-                      <span className="text-xs w-36 text-slate-500">{k}</span>
-                      <input value={String(v)} onChange={(e) => setUi({ ...ui, [k]: e.target.value })} className="border p-1.5 rounded flex-1 text-sm" />
-                    </div>
-                  ))}
-                  <button
-                    onClick={async () => {
-                      await window.api.guardarAdmin({ config, ui });
-                      alert('Configuración guardada');
-                      cargarTodo();
-                    }}
-                    className="bg-blue-600 text-white px-4 py-2 rounded text-sm font-semibold mt-2"
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Impresora Térmica 58mm</label>
+                  <select
+                    value={adminConfig.impresora_nombre || ''}
+                    onChange={(e) => setAdminConfig({ ...adminConfig, impresora_nombre: e.target.value })}
+                    className="border rounded-lg p-2 w-full bg-white"
                   >
-                    Guardar Cambios de Administrador
+                    <option value="">Predeterminada del sistema</option>
+                    {impresoras.map((p: any) => (
+                      <option key={p.name} value={p.name}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Subtítulo del Ticket</label>
+                  <input
+                    type="text"
+                    value={adminConfig.ticket_subtitulo || ''}
+                    onChange={(e) => setAdminConfig({ ...adminConfig, ticket_subtitulo: e.target.value })}
+                    className="border rounded-lg p-2 w-full"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Teléfono / Datos de Contacto</label>
+                  <input
+                    type="text"
+                    value={adminConfig.ticket_rif_tel || ''}
+                    onChange={(e) => setAdminConfig({ ...adminConfig, ticket_rif_tel: e.target.value })}
+                    className="border rounded-lg p-2 w-full"
+                  />
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-semibold mb-1">Pie de Página / Garantía</label>
+                  <input
+                    type="text"
+                    value={adminConfig.ticket_pie || ''}
+                    onChange={(e) => setAdminConfig({ ...adminConfig, ticket_pie: e.target.value })}
+                    className="border rounded-lg p-2 w-full"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Nueva Clave de Administrador</label>
+                  <input
+                    type="password"
+                    value={adminConfig.admin_pin || ''}
+                    onChange={(e) => setAdminConfig({ ...adminConfig, admin_pin: e.target.value })}
+                    className="border rounded-lg p-2 w-full"
+                  />
+                </div>
+
+                <div className="flex items-end">
+                  <button
+                    type="button"
+                    onClick={handleGuardarAdmin}
+                    className="bg-slate-900 hover:bg-slate-800 text-white font-semibold px-4 py-2 rounded-lg"
+                  >
+                    Guardar Configuración
                   </button>
                 </div>
 
+                {/* Reporte Mensual PDF */}
                 <div className="md:col-span-2 border-t pt-4 flex flex-wrap items-center gap-3">
-                  <span className="font-bold text-sm">Reporte Mensual en PDF (Solo Admin):</span>
+                  <span className="font-bold text-sm flex items-center gap-1.5">
+                    <FileText className="w-4 h-4" />
+                    Reporte Mensual en PDF:
+                  </span>
                   <input
                     type="month"
                     value={mesReporte}
@@ -712,7 +1193,7 @@ export default function App() {
                       const res = await window.api.generarPdfMesAdmin({ mesAnio: mesReporte });
                       if (res.ok) {
                         alert(`PDF generado en: ${res.ruta}`);
-                        cargarTodo();
+                        await cargarTodo();
                       } else if (res.error !== 'Guardado cancelado') {
                         alert(res.error);
                       }
@@ -723,19 +1204,50 @@ export default function App() {
                   </button>
                 </div>
 
-                <div className="md:col-span-2 border-t pt-3">
-                  <h4 className="font-bold text-sm mb-2">Auditoría Reciente</h4>
-                  <div className="space-y-1 text-xs max-h-40 overflow-y-auto">
+                {/* Respaldo a USB */}
+                <div className="md:col-span-2 border-t pt-4 flex flex-wrap items-center gap-3">
+                  <span className="font-bold text-sm flex items-center gap-1.5">
+                    <HardDriveDownload className="w-4 h-4" />
+                    Respaldo de Base de Datos:
+                  </span>
+                  <input
+                    type="text"
+                    placeholder="Ruta de carpeta en USB (ej. E:\\Respaldos_DB)"
+                    value={rutaRespaldoUsb}
+                    onChange={(e) => setRutaRespaldoUsb(e.target.value)}
+                    className="border p-2 rounded text-sm flex-1 min-w-[220px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!rutaRespaldoUsb.trim()) return alert('Indique la carpeta destino.');
+                      const res = await window.api.respaldarDb(rutaRespaldoUsb.trim());
+                      if (res.ok) alert(`Respaldo creado en: ${res.destino}`);
+                    }}
+                    className="bg-sky-700 hover:bg-sky-600 text-white px-4 py-2 rounded text-sm font-semibold"
+                  >
+                    Respaldar Ahora
+                  </button>
+                </div>
+
+                {/* Auditoría */}
+                <div className="md:col-span-2 border-t pt-4">
+                  <div className="font-bold text-sm mb-2">Auditoría Reciente</div>
+                  <ul className="divide-y border rounded-lg text-xs max-h-48 overflow-y-auto">
                     {auditoria.map((a) => (
-                      <div key={a.id} className="p-1.5 bg-slate-50 rounded border">
-                        [{a.fecha_hora}] <strong>{a.accion}</strong> en <code>{a.tabla}</code> ({a.registro_id}) — {a.detalle}
-                      </div>
+                      <li key={a.id} className="p-2 flex justify-between">
+                        <span>
+                          <strong>{a.accion}</strong> en {a.tabla} ({a.registro_id}) — {a.detalle}
+                        </span>
+                        <span className="text-slate-400">{String(a.fecha_hora).slice(0, 16)}</span>
+                      </li>
                     ))}
-                  </div>
+                    {auditoria.length === 0 && <li className="p-3 text-slate-400">Sin eventos registrados.</li>}
+                  </ul>
                 </div>
               </div>
             )}
-          </div>
+          </section>
         )}
       </main>
     </div>
