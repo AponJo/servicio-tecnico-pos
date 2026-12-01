@@ -17,8 +17,8 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Instalar dependencias
-        run: npm install --no-audit --no-fund
+      - name: Instalar dependencias sin disparar node-gyp
+        run: npm install --ignore-scripts --no-audit --no-fund
 
       - name: Reconstruir módulos nativos para Electron
         run: npx electron-builder install-app-deps
